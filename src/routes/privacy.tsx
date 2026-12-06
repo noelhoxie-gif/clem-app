@@ -9,7 +9,7 @@ export const Route = createFileRoute("/privacy")({
       {
         name: "description",
         content:
-          "How Clem uses Google account data, Gmail read-only access, and AI providers to import clothing receipts.",
+          "How Clem uses Google account data, Gmail read-only access, AI providers, trip planning, virtual try-on and app usage.",
       },
       { property: "og:title", content: "Privacy Policy — Clem" },
       { property: "og:url", content: `${SITE_URL}/privacy` },
@@ -40,7 +40,7 @@ function PrivacyPage() {
           Privacy Policy
         </h1>
         <p className="mt-4 text-xs tracking-wide text-ink/55">
-          Last updated: November 27, 2026 · Effective for Clem at{" "}
+          Last updated: December 6, 2026 · Effective for Clem at{" "}
           <a
             href={SITE_URL}
             className="underline underline-offset-2 decoration-ink/30 hover:text-ink"
@@ -56,7 +56,8 @@ function PrivacyPage() {
             </h2>
             <p>
               Clem (“we”, “us”) is a digital closet app. This policy explains how we handle account
-              data and Google user data when you use features such as Gmail receipt import.
+              data, app usage, and Google user data when you use features such as Gmail receipt import,
+              trip planning and virtual try-on.
             </p>
           </section>
 
@@ -69,7 +70,64 @@ function PrivacyPage() {
               (for example first and last name) via our authentication provider (Supabase). Closet
               items, folders, wishlist entries, and related preferences you save may be stored in
               your browser (localStorage) and synced to our Supabase database so they persist across
-              devices when you are signed in.
+              devices when you are signed in. When you sign out, Clem removes your try-on photo, your
+              try-on consent and your profile from that device.
+            </p>
+          </section>
+
+          <section>
+            <h2 className="font-serif text-xl tracking-[0.04em] uppercase text-ink mb-3">
+              App usage
+            </h2>
+            <p>
+              Clem records when the app is opened, when you become active or idle, when it goes to the
+              background, and when you sign out. Each record has a random session ID, a timestamp and the
+              platform (web or iOS). We use this only to understand how long people actively use Clem. It
+              is stored in our Supabase database and linked to your account. It does not include the
+              screens you visit or anything you type, and we do not sell it, use it for advertising, or
+              share it with other companies.
+            </p>
+          </section>
+
+          <section>
+            <h2 className="font-serif text-xl tracking-[0.04em] uppercase text-ink mb-3">
+              Trips and itineraries
+            </h2>
+            <p className="mb-3">
+              When you plan a trip, you can paste your itinerary as text, or add a screenshot or PDF of
+              it. Clem sends that content through our server to Google Gemini to read the dates, places
+              and plans. The destination of each trip is sent to Open-Meteo to look up the weather.
+            </p>
+            <p>
+              Itinerary plans are kept on your device only. Trips, and the looks you save to them, are
+              saved to your account so they sync across your devices.
+            </p>
+          </section>
+
+          <section>
+            <h2 className="font-serif text-xl tracking-[0.04em] uppercase text-ink mb-3">
+              Virtual try-on
+            </h2>
+            <p className="mb-3">
+              Try-on uses a photo of you that you choose to add. The photo is kept only on your device.
+              It is not uploaded to our database or storage. Each time you render a look, your photo and
+              the pieces in that look are sent through our server to Google Gemini to create the image.
+              Rendered images are not stored on our servers.
+            </p>
+            <p>
+              You give separate consent before the first render. You can remove your photo and withdraw
+              consent at any time from your Profile.
+            </p>
+          </section>
+
+          <section>
+            <h2 className="font-serif text-xl tracking-[0.04em] uppercase text-ink mb-3">
+              AI features and your choice
+            </h2>
+            <p>
+              Before Clem sends your content to an AI service for the first time, it asks you to agree on
+              your device. You can turn AI features off in Profile → AI features at any time. While they
+              are off, nothing is sent to AI services.
             </p>
           </section>
 
@@ -195,7 +253,9 @@ function PrivacyPage() {
               Gmail OAuth tokens are short-lived and removed on expiry, disconnect, or when you
               clear site data. In the iOS app, the Gmail refresh token stays in the Keychain until
               you disconnect Gmail, or until Clem finds it was revoked. Closet and account data remain until you
-              delete items or delete your account.
+              delete items or delete your account. App usage records remain while your account exists
+              and are deleted with it. Itinerary plans stay on your device until you delete them or
+              clear site data.
             </p>
           </section>
 
@@ -210,14 +270,15 @@ function PrivacyPage() {
             </p>
             <p className="mb-3">
               Deletion is immediate and permanent. It removes your closet items and the photos you
-              uploaded, your folders, your wishlist, your style profile, and your sign-in (email and
-              password) from our Supabase database and storage. It cannot be undone.
+              uploaded, your folders and trips, your wishlist, your style profile, your app usage
+              records, and your sign-in (email and password) from our Supabase database and storage. It
+              cannot be undone.
             </p>
             <p>
-              Clem also clears its data from the device you delete from and disconnects Gmail there.
-              Data Clem keeps only on your devices (for example wear history and pending receipts) is
-              not on our servers; clearing site data or deleting the app removes it from other
-              devices.
+              Clem also clears its data from the device you delete from, including your try-on photo,
+              and disconnects Gmail there. Data Clem keeps only on your devices (for example wear
+              history, itinerary plans and pending receipts) is not on our servers; clearing site data
+              or deleting the app removes it from other devices.
             </p>
           </section>
 
@@ -231,15 +292,17 @@ function PrivacyPage() {
             <ul className="list-disc pl-5 space-y-2">
               <li>
                 <strong className="font-medium text-ink">Supabase</strong>: account sign-in, the
-                database that stores your closet, and storage for the photos you upload.
+                database that stores your closet, trips and app usage records, and storage for the
+                photos you upload.
               </li>
               <li>
                 <strong className="font-medium text-ink">Google Gemini</strong>: identifies clothing
                 in photos you add, suggests outfits from your closet, finds products for your
-                wishlist, and parses receipt emails. When you choose a photo edit (background
-                removal, flat lay or smart edit), the clothing photo is sent to Google Gemini to
-                create the edited image. For the optional color analysis, it also analyzes the face
-                photo you choose to upload, sent once for that single request.
+                wishlist, parses receipt emails, reads trip itineraries (text, screenshots and PDFs),
+                and renders virtual try-on looks from your photo and the pieces in the look. When you
+                choose a photo edit (background removal, flat lay or smart edit), the clothing photo is
+                sent to Google Gemini to create the edited image. For the optional color analysis, it
+                also analyzes the face photo you choose to upload, sent once for that single request.
               </li>
               <li>
                 <strong className="font-medium text-ink">Groq</strong>: parses receipt emails.
@@ -250,11 +313,14 @@ function PrivacyPage() {
               </li>
               <li>
                 <strong className="font-medium text-ink">Microlink</strong>: reads product page
-                previews (title, image, brand) for links you paste.
+                previews (title, image, brand) for links you paste. If no preview image is found, our
+                server reads the page itself to look for one; the page is not stored.
               </li>
               <li>
-                <strong className="font-medium text-ink">Open-Meteo</strong>: provides local weather
-                for outfit suggestions. Your device's coordinates (when you allow location access) or the city you enter are sent to Open-Meteo to get the weather. They are not saved to your Clem account.
+                <strong className="font-medium text-ink">Open-Meteo</strong>: provides weather for
+                outfit suggestions and trip plans. Your device's coordinates (when you allow location
+                access) or the city you enter, and the destination of a trip, are sent to Open-Meteo to
+                get the weather. They are not saved to your Clem account.
               </li>
             </ul>
           </section>
