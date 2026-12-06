@@ -1,0 +1,107 @@
+<!--
+  Clem test receipt — Nike shoes
+  How to use in Gmail:
+  1. Open this file in a browser → Select All → Copy → Paste into Gmail Compose
+     (Gmail may strip some styles; schema.org + plain text still help Clem.)
+  2. Or send yourself this HTML as an attachment / use an “Insert HTML” Chrome extension.
+  3. Seed inbox (testclem510): copy to test-emails/seed-inbox/ as .html + .eml,
+     then: cd clem && node scripts/seed-testclem-gmail.mjs
+
+  Suggested headers when composing / .eml:
+    From: Nike <orders@nike.com>
+    Subject: Your Nike order confirmation · #NK-7291045
+-->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Your Nike order confirmation · #NK-7291045</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Order",
+    "merchant": { "@type": "Organization", "name": "Nike" },
+    "orderNumber": "NK-7291045",
+    "orderDate": "2026-07-31",
+    "orderStatus": "https://schema.org/OrderProcessing",
+    "orderedItem": [{
+      "@type": "OrderItem",
+      "orderedItem": {
+        "@type": "Product",
+        "name": "Air Force 1 '07",
+        "brand": { "@type": "Brand", "name": "Nike" },
+        "color": "White / White",
+        "image": "https://images.unsplash.com/photo-1542291026-7eec264c27ff?auto=format&fit=crop&w=800&q=80"
+      },
+      "orderQuantity": 1,
+      "orderItemPrice": {
+        "@type": "PriceSpecification",
+        "price": "115.00",
+        "priceCurrency": "USD"
+      }
+    }]
+  }
+  </script>
+  <style>
+    body { margin:0; background:#f5f5f5; font-family: Helvetica, Arial, sans-serif; color:#111; }
+    .wrap { max-width:600px; margin:32px auto; background:#fff; }
+    .hdr { padding:28px 36px; border-bottom:1px solid #e5e5e5; }
+    .brand { font-size:26px; font-weight:800; letter-spacing:-0.5px; text-transform:uppercase; }
+    .tag { font-size:10px; letter-spacing:2px; color:#757575; text-transform:uppercase; margin-top:8px; }
+    .body { padding:32px 36px; }
+    .hi { font-size:22px; font-weight:700; margin:0 0 8px; }
+    .sub { font-size:14px; color:#666; line-height:1.6; margin:0; }
+    .meta { font-size:12px; color:#757575; margin:22px 0; letter-spacing:0.3px; }
+    .item { display:flex; gap:18px; border:1px solid #e5e5e5; padding:18px; }
+    .item img { width:120px; height:120px; object-fit:cover; background:#f5f5f5; }
+    .name { font-size:16px; font-weight:700; margin:0 0 4px; }
+    .brand-line { font-size:12px; color:#757575; margin:0 0 8px; text-transform:uppercase; letter-spacing:1px; }
+    .det { font-size:12px; color:#666; line-height:1.8; margin:0; }
+    .price { font-size:15px; font-weight:700; margin-top:10px; }
+    .tot { font-size:13px; margin-top:24px; }
+    .tot div { display:flex; justify-content:space-between; margin-bottom:6px; color:#666; }
+    .tot .g { color:#111; font-weight:700; border-top:2px solid #111; padding-top:10px; margin-top:8px; }
+    .cta { text-align:center; margin:28px 0 8px; }
+    .cta a { display:inline-block; background:#111; color:#fff; text-decoration:none; padding:14px 36px; font-size:11px; font-weight:700; letter-spacing:1.5px; text-transform:uppercase; }
+    .ftr { background:#111; color:#888; font-size:10px; text-align:center; padding:20px; letter-spacing:0.5px; line-height:1.8; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hdr">
+      <div class="brand">Nike</div>
+      <div class="tag">Order Confirmation</div>
+    </div>
+    <div class="body">
+      <p class="hi">Thanks for your order.</p>
+      <p class="sub">Hi Clem — we’re getting your Air Force 1 ’07 ready to ship. You’ll get a tracking note when it leaves the warehouse.</p>
+      <p class="meta">Order #NK-7291045 · Placed July 31, 2026</p>
+      <div class="item">
+        <img src="https://images.unsplash.com/photo-1542291026-7eec264c27ff?auto=format&amp;fit=crop&amp;w=400&amp;q=80" alt="Nike Air Force 1 '07 in White" width="120" height="120" />
+        <div>
+          <p class="name">Air Force 1 '07</p>
+          <p class="brand-line">Nike</p>
+          <p class="det">
+            Color: White / White<br/>
+            Size: M 10<br/>
+            Style: CW2288-111<br/>
+            Qty: 1
+          </p>
+          <p class="price">$115.00</p>
+        </div>
+      </div>
+      <div class="tot">
+        <div><span>Subtotal</span><span>$115.00</span></div>
+        <div><span>Shipping</span><span>Free</span></div>
+        <div><span>Tax</span><span>$9.20</span></div>
+        <div class="g"><span>Order Total</span><span>$124.20</span></div>
+      </div>
+      <div class="cta">
+        <a href="https://www.nike.com/orders">View Order</a>
+      </div>
+    </div>
+    <div class="ftr">Nike, Inc. · One Bowerman Drive, Beaverton, OR 97005<br/>This is a Clem test receipt — not a real Nike order</div>
+  </div>
+</body>
+</html>

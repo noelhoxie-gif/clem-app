@@ -62,8 +62,6 @@ export function OutfitScanSheet({ open, onClose, items, onConfirm }: Props) {
   const [addColor, setAddColor] = useState("");
   const [addSaving, setAddSaving] = useState(false);
 
-  const apiKey = import.meta.env.VITE_GEMINI_API_KEY as string | undefined;
-
   const reset = () => {
     setStage("pick");
     setPhotoBlob(null);
@@ -82,7 +80,6 @@ export function OutfitScanSheet({ open, onClose, items, onConfirm }: Props) {
 
   const onFile = async (file?: File) => {
     if (!file) return;
-    if (!apiKey) { setError("Gemini API key not configured."); return; }
     setPhotoBlob(file);
     // Store original photo as data URL for fallback display
     const reader = new FileReader();
@@ -91,7 +88,7 @@ export function OutfitScanSheet({ open, onClose, items, onConfirm }: Props) {
     setStage("scanning");
     setError(null);
     try {
-      const results = await scanOutfitPhoto(file, items, apiKey);
+      const results = await scanOutfitPhoto(file, items);
       setMatches(results);
       setSelected(new Set(results.filter((r) => r.match).map((r) => r.match!.id)));
       setStage("results");

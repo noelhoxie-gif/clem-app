@@ -58,7 +58,7 @@ function LentPage() {
     if (!now) return;
     const todayIso = new Date().toISOString().slice(0, 10);
     const prefs = reminderPrefs.get();
-    if (!prefs.inApp && !prefs.sms) return;
+    if (!prefs.inApp) return;
 
     loans.forEach(({ loan, item }) => {
       if (loan.due !== todayIso) return;
@@ -66,21 +66,9 @@ function LentPage() {
       if (hasFired(key)) return;
       markFired(key);
 
-      const dueTime = new Date(loan.due + "T18:00:00").toLocaleTimeString("en-US", {
-        hour: "numeric",
-        minute: "2-digit",
+      toast(`${item.name} is due back today`, {
+        description: `Due back from ${loan.borrower} today.`,
       });
-
-      console.info(
-        `[reminder → ${loan.borrower}] Time to send the ${item.name} home — today by ${dueTime}.`,
-        { channels: { inApp: prefs.inApp, sms: prefs.sms } },
-      );
-
-      if (prefs.inApp) {
-        toast(`Reminder sent for ${item.name}`, {
-          description: `Due back from ${loan.borrower} today.`,
-        });
-      }
     });
   }, [loans, now]);
 

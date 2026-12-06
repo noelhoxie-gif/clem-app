@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { Wordmark } from "@/components/vesti/Wordmark";
 import { useMemo } from "react";
 import { useCloset, itemStatus } from "@/lib/vesti/store";
 import { ArrowLeft, Tag } from "lucide-react";
@@ -30,8 +31,8 @@ function SharedDepartingPage() {
   return (
     <div className="min-h-screen bg-background text-foreground pb-16">
       <header className="sticky top-0 z-30 bg-background/85 backdrop-blur-md border-b border-border px-6 py-4 flex justify-between items-center">
-        <Link to="/" className="font-serif text-2xl tracking-[0.08em] leading-none uppercase">
-          Clem
+        <Link to="/" className="block leading-none">
+          <Wordmark className="text-[24px] text-foreground" />
         </Link>
         <span className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Shared · Departing</span>
       </header>

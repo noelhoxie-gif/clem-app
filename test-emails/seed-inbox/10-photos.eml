@@ -1,0 +1,18 @@
+From: Sam Chen <sam.chen.demo@gmail.com>
+To: testclem510@gmail.com
+Subject: Photos from Saturday
+Date: Sun, 02 Aug 2026 16:20:34 GMT
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="clem_boundary_001"
+
+--clem_boundary_001
+Content-Type: text/plain; charset="UTF-8"
+
+Photos from the park are in the shared album.
+
+--clem_boundary_001
+Content-Type: text/html; charset="UTF-8"
+
+<!DOCTYPE html><html><body><p>Photos from the park are in the shared album.</p></body></html>
+
+--clem_boundary_001--

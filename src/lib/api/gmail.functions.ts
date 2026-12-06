@@ -1,11 +1,11 @@
 import type { Category, Season } from "@/lib/vesti/store";
+import { inferCategory, resolveCategory } from "@/lib/vesti/categorize";
 import type { EmailMeta } from "@/lib/vesti/gmail-sync";
+import { geminiFetch, getAiAvailability, groqFetch } from "@/lib/api/ai";
 
-const GROQ_API_KEY = import.meta.env.VITE_GROQ_API_KEY as string | undefined;
-const GROQ_MODEL = "llama-3.1-8b-instant";
+// The Groq and Gemini keys live on the server (/api/ai); the app never holds them.
 const GROQ_MAX_CALLS = 30; // free-tier safety cap (30 req/min)
 
-const GEMINI_API_KEY = import.meta.env.VITE_GEMINI_API_KEY as string | undefined;
 const GEMINI_MODEL = "gemini-3.1-flash-lite";
 const GEMINI_MAX_CALLS = 15; // free-tier safety cap (15 req/min)
 
@@ -39,21 +39,15 @@ function buildVerificationPrompt(email: EmailMeta): string {
  * purchase.
  */
 async function groqParseEmail(email: EmailMeta): Promise<VerifiedItem | null> {
-  if (!GROQ_API_KEY) throw new Error("VITE_GROQ_API_KEY is not configured");
-  const body = JSON.stringify({
-    model: GROQ_MODEL,
-    response_format: { type: "json_object" },
-    messages: [{ role: "user", content: buildVerificationPrompt(email) }],
-  });
+  const body = {
+    response_format: { type: "json_object" as const },
+    messages: [{ role: "user" as const, content: buildVerificationPrompt(email) }],
+  };
 
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${GROQ_API_KEY}`, "Content-Type": "application/json" },
-        body,
-      });
+      const res = await groqFetch(body);
       if (res.status === 429 || res.status >= 500) {
         lastError = new Error(`Groq ${res.status}`);
         await new Promise((r) => setTimeout(r, (attempt + 1) * 1000));
@@ -76,19 +70,15 @@ async function groqParseEmail(email: EmailMeta): Promise<VerifiedItem | null> {
  * rate limits) so it drains roughly twice as fast when both keys are set.
  */
 async function geminiParseEmail(email: EmailMeta): Promise<VerifiedItem | null> {
-  if (!GEMINI_API_KEY) throw new Error("VITE_GEMINI_API_KEY is not configured");
-  const body = JSON.stringify({
+  const body = {
     contents: [{ role: "user", parts: [{ text: buildVerificationPrompt(email) }] }],
     generationConfig: { temperature: 0.1, maxOutputTokens: 220, responseMimeType: "application/json" },
-  });
+  };
 
   let lastError: unknown;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${GEMINI_API_KEY}`,
-        { method: "POST", headers: { "Content-Type": "application/json" }, body },
-      );
+      const res = await geminiFetch(GEMINI_MODEL, body);
       if (res.status === 429 || res.status >= 500) {
         lastError = new Error(`Gemini ${res.status}`);
         await new Promise((r) => setTimeout(r, (attempt + 1) * 1000));
@@ -205,24 +195,6 @@ const NON_FASHION_KEYWORDS = [
 
 // ── Category + season heuristics ────────────────────────────────────────────
 
-const CATEGORY_KEYWORDS: [Category, string[]][] = [
-  ["Shoes",       ["shoe", "boot", "sneaker", "sandal", "heel", "flat", "loafer", "mule", "pump", "wedge", "oxford", "espadrille"]],
-  ["Accessories", ["bag", "handbag", "purse", "clutch", "tote", "scarf", "belt", "hat", "cap", "beanie", "jewelry", "earring", "necklace", "bracelet", "ring", "watch", "sunglasses", "wallet"]],
-  ["Outerwear",   ["jacket", "coat", "blazer", "puffer", "trench", "windbreaker", "anorak", "raincoat", "parka"]],
-  ["Sweaters",    ["sweater", "knit", "cardigan", "pullover", "hoodie", "sweatshirt", "fleece", "turtleneck", "crewneck"]],
-  ["Dresses",     ["dress", "gown", "romper", "jumpsuit", "sundress"]],
-  ["Bottoms",     ["pant", "jean", "trouser", "skirt", "short", "legging", "chino", "cargo", "jogger", "denim"]],
-  ["Tops",        ["shirt", "blouse", "top", "tee", "tank", "camisole", "crop", "polo", "tunic", "bikini", "swimwear"]],
-];
-
-function guessCategory(text: string): Category {
-  const lower = text.toLowerCase();
-  for (const [cat, kws] of CATEGORY_KEYWORDS) {
-    if (kws.some((kw) => lower.includes(kw))) return cat;
-  }
-  return "Tops";
-}
-
 function guessSeason(text: string): Season {
   const lower = text.toLowerCase();
   if (/swimwear|bikini|linen|shorts|sandal|tank|summer|tropical/.test(lower)) return "Warm";
@@ -326,7 +298,7 @@ function toParsedReceipts(q: QueuedEmail, verified: VerifiedItem): ParsedReceipt
         price: item.price ? `${sym}${item.price}` : (verified.price ?? extractPrice(lower)),
         itemName: item.name,
         brand: item.brand ?? schemaRetailer,
-        category: guessCategory(`${item.name} ${item.brand ?? ""}`),
+        category: inferCategory(item.name),
         season: guessSeason(`${item.name} ${item.brand ?? ""}`),
         kind: "purchase" as const,
         imageUrl: email.imageUrl,
@@ -345,7 +317,7 @@ function toParsedReceipts(q: QueuedEmail, verified: VerifiedItem): ParsedReceipt
       itemName: verified.itemName,
       brand: verified.brand || fallbackBrand,
       color: verified.color ?? undefined,
-      category: verified.category,
+      category: resolveCategory(verified.category, verified.itemName),
       season: verified.season,
       kind: "purchase" as const,
       imageUrl: email.imageUrl,
@@ -405,18 +377,18 @@ async function runVerificationLane(
   }
 }
 
-/** Verifies the entire queue. When a Gemini key is configured, the queue is
+/** Verifies the entire queue. When the server has a Gemini key, the queue is
  * split (alternating) across two independent lanes — Groq and Gemini — that
  * run concurrently, each paced against its own per-minute rate limit. Since
  * the limits are independent, running both at once processes the combined
  * queue roughly twice as fast as a single provider. Falls back to a single
- * Groq lane when no Gemini key is set. */
+ * Groq lane when the server has no Gemini key. */
 async function processVerificationQueue(
   queue: QueuedEmail[],
   onProgress?: (p: GroqProgress) => void,
   onReceipts?: (newlyConfirmed: ParsedReceipt[]) => void,
+  dualThreaded = false,
 ): Promise<ParsedReceipt[]> {
-  const dualThreaded = !!GEMINI_API_KEY;
   const groqItems: QueuedEmail[] = [];
   const geminiItems: QueuedEmail[] = [];
   queue.forEach((q, i) => {
@@ -476,9 +448,10 @@ export async function parseReceiptEmails(
   onProgress?: (p: GroqProgress) => void,
   onReceipts?: (newlyConfirmed: ParsedReceipt[]) => void,
 ): Promise<ParsedReceipt[]> {
-  if (!GROQ_API_KEY) {
+  const ai = await getAiAvailability();
+  if (!ai.groq) {
     throw new Error(
-      "Clothing verification requires a Groq API key (VITE_GROQ_API_KEY) — every scanned email is checked against it before anything is added.",
+      "Clothing verification isn't available right now (it needs you to be signed in and the server's Groq key set) — every scanned email is checked before anything is added.",
     );
   }
 
@@ -512,5 +485,5 @@ export async function parseReceiptEmails(
   // ── Step 2: every candidate must pass verification — paced, not capped,
   // dual-threaded across Groq + Gemini when both keys are configured, and
   // streamed back via onReceipts as each batch is confirmed ──
-  return processVerificationQueue(groqQueue, onProgress, onReceipts);
+  return processVerificationQueue(groqQueue, onProgress, onReceipts, ai.gemini);
 }

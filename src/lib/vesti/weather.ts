@@ -24,6 +24,13 @@ export interface WeatherSummary {
 
 const cToF = (c: number) => Math.round(c * 9 / 5 + 32);
 
+/** Map outdoor °C to a wardrobe season pack. ~72°F+ is Warm (no jackets). */
+export function packForTempC(tempC: number): Season {
+  if (tempC >= 22) return "Warm";
+  if (tempC <= 12) return "Cold";
+  return "Year-round";
+}
+
 interface GeoResult {
   name: string;
   latitude: number;
@@ -79,9 +86,7 @@ export async function getTripWeather(
   const totalPrecip = Math.round(precip.reduce((a, b) => a + b, 0));
   const precipDays = precip.filter((p) => p >= 1).length;
 
-  let pack: Season = "Year-round";
-  if (avgHighC >= 22) pack = "Warm";
-  else if (avgHighC <= 12) pack = "Cold";
+  const pack = packForTempC(avgHighC);
 
   const wet = precipDays >= Math.max(1, Math.floor(precip.length / 3));
   const description =
@@ -97,9 +102,7 @@ export async function getTripWeather(
     const pr = precip[i] ?? 0;
     const h = cToF(hC);
     const lo = cToF(loC);
-    let dayPack: Season = "Year-round";
-    if (hC >= 22) dayPack = "Warm";
-    else if (hC <= 12) dayPack = "Cold";
+    let dayPack = packForTempC(hC);
     const summary =
       pr >= 2
         ? `${h}° • rain likely`

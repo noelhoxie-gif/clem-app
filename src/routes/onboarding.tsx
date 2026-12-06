@@ -1,9 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { ArrowLeft, ArrowRight, Check } from "lucide-react";
-import { EMPTY_PROFILE, profileStore, useProfile, type BodyShape, type SkinTone, type UserProfile } from "@/lib/vesti/profile";
-import { FitModel, FitModelStage, SHAPE_OPTIONS, SKIN_TONES } from "@/components/vesti/FitModel";
-import { getApiUrl } from "@/lib/api-base";
+import { EMPTY_PROFILE, profileStore, useProfile, type UserProfile } from "@/lib/vesti/profile";
+import { apiErrorMessage, authedFetch } from "@/lib/api/ai";
 
 export const Route = createFileRoute("/onboarding")({
   head: () => ({
@@ -65,7 +64,7 @@ const COLORS = [
 const SHOPPING_HABITS = ["Mostly online", "Mostly in-store", "Both equally", "Mostly secondhand"];
 const BUDGETS = ["Under $50", "$50–$150", "$150–$400", "$400+", "Depends on the occasion"];
 
-const TOTAL_STEPS = 8;
+const TOTAL_STEPS = 7;
 
 function OnboardingPage() {
   const navigate = useNavigate();
@@ -91,9 +90,8 @@ function OnboardingPage() {
       case 3: return data.confidence !== "";
       case 4: return data.occasions.length > 0;
       case 5: return data.height.trim() !== "" && data.topSize.trim() !== "" && data.bottomSize.trim() !== "" && data.shoeSize.trim() !== "";
-      case 6: return data.bodyShape !== "" && data.skinTone !== "";
-      case 7: return data.colors.length > 0;
-      case 8: return data.shoppingHabits.length > 0 && data.budget.length > 0;
+      case 6: return data.colors.length > 0;
+      case 7: return data.shoppingHabits.length > 0 && data.budget.length > 0;
       default: return true;
     }
   })();
@@ -286,75 +284,6 @@ function OnboardingPage() {
 
         {step === 6 && (
           <Step
-            kicker="Your Fit Model"
-            title="Meet a figure that looks like you."
-            sub="It updates as you tell us more — and shows up across the app when Clem styles a look."
-          >
-            <div className="grid grid-cols-1 md:grid-cols-[1fr_1.2fr] gap-8 items-start">
-              <FitModelStage className="py-4">
-                <FitModel
-                  height={data.height}
-                  weight={data.weight}
-                  shape={data.bodyShape}
-                  skinTone={(data.skinTone || "light") as SkinTone}
-                  bare
-                />
-              </FitModelStage>
-              <div className="space-y-7">
-                <div>
-                  <p className="text-[10px] uppercase tracking-[0.28em] text-mauve mb-3">
-                    How would you describe your body shape?
-                  </p>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {SHAPE_OPTIONS.map((s) => {
-                      const active = data.bodyShape === s.id;
-                      return (
-                        <button
-                          key={s.id}
-                          type="button"
-                          onClick={() => update("bodyShape", s.id as BodyShape)}
-                          className={`text-left p-3 border rounded-sm transition ${
-                            active ? "border-mauve bg-mauve/5" : "border-ink/15 hover:border-ink/40"
-                          }`}
-                        >
-                          <p className="font-serif text-[14px] uppercase tracking-[0.06em] text-ink">{s.label}</p>
-                          <p className="text-[11px] text-ink/55 mt-1 leading-snug">{s.hint}</p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-                <div>
-                  <p className="text-[10px] uppercase tracking-[0.28em] text-mauve mb-3">Skin tone</p>
-                  <div className="flex flex-wrap gap-2.5">
-                    {SKIN_TONES.map((t) => {
-                      const active = data.skinTone === t.id;
-                      return (
-                        <button
-                          key={t.id}
-                          type="button"
-                          aria-label={t.label}
-                          onClick={() => update("skinTone", t.id as SkinTone)}
-                          className={`relative size-9 rounded-full border-2 transition ${
-                            active ? "border-mauve scale-110" : "border-ink/15 hover:border-ink/40"
-                          }`}
-                          style={{ backgroundColor: t.hex }}
-                        >
-                          {active && (
-                            <Check className="absolute inset-0 m-auto size-4 text-cream drop-shadow" strokeWidth={2.5} />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </Step>
-        )}
-
-        {step === 7 && (
-          <Step
             kicker="Colour palette"
             title="Which palettes feel like you?"
             sub="Multi-select. Anything to avoid below."
@@ -381,7 +310,7 @@ function OnboardingPage() {
           </Step>
         )}
 
-        {step === 8 && (
+        {step === 7 && (
           <Step
             kicker="Final touches"
             title="A few last things."
@@ -435,27 +364,14 @@ function OnboardingPage() {
 
         {step > TOTAL_STEPS && (
           <section className="pt-10 animate-rise">
-            <p className="text-[10px] uppercase tracking-[0.32em] text-mauve mb-5">Meet your fit model</p>
+            <p className="text-[10px] uppercase tracking-[0.32em] text-mauve mb-5">All done</p>
             <h1 className="font-serif text-[44px] leading-[1.02] uppercase tracking-[0.04em] text-ink mb-8">
-              She's ready
-              <br />when you are.
+              You're ready
+              <br />to begin.
             </h1>
-            <div className="grid grid-cols-[1fr_1.1fr] gap-6 items-start mb-10">
-              <FitModelStage className="py-3">
-                <FitModel
-                  height={data.height}
-                  weight={data.weight}
-                  shape={data.bodyShape}
-                  skinTone={(data.skinTone || "light") as SkinTone}
-                  bare
-                />
-              </FitModelStage>
-              <p className="text-ink/70 font-serif text-[15px] leading-relaxed pt-2">
-                Your fit model will wear every look Clem suggests — so you can see the
-                cut, length, and silhouette on your proportions before you ever try a
-                piece on. Update her any time from your profile.
-              </p>
-            </div>
+            <p className="text-ink/70 font-serif text-[15px] leading-relaxed mb-10">
+              Clem uses this to style looks around your taste, your fit and the way you like to shop. You can change any of it from your profile.
+            </p>
             <p className="text-[10px] uppercase tracking-[0.28em] text-mauve mb-3">Your style file</p>
             <SummaryList data={data} />
             <button
@@ -759,14 +675,14 @@ function ColorAnalysis({ onApply }: { onApply: (palettes: string[]) => void }) {
       const dataUrl = await readFile(file);
       setPreview(dataUrl);
       setLoading(true);
-      const res = await fetch(getApiUrl("/api/color-analysis"), {
+      const res = await authedFetch("/api/color-analysis", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ image: dataUrl }),
-      });
-      const json = await res.json();
+      }, { aiConsent: true });
+      const json = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(json.error ?? "Analysis failed");
+        throw new Error(apiErrorMessage(json, "Analysis failed"));
       }
       setResult(json);
     } catch (e) {

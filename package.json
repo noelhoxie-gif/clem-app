@@ -7,10 +7,13 @@
     "dev": "vite dev",
     "build": "vite build",
     "build:dev": "vite build --mode development",
-    "build:mobile": "vite build",
+    "build:mobile": "vite build --mode capacitor",
     "preview": "vite preview",
     "serve:backend": "vite dev --host",
     "lint": "eslint .",
+    "test:looks": "node scripts/check-looks.cjs",
+    "test:tryon": "node scripts/check-tryon.cjs",
+    "test:itinerary": "node scripts/check-itinerary.cjs",
     "format": "prettier --write .",
     "upload:brands": "node scripts/upload-brands.mjs",
     "upload:brands:dry": "node scripts/upload-brands.mjs --dry-run",
@@ -23,6 +26,8 @@
   },
   "dependencies": {
     "@capacitor/android": "^7.4.3",
+    "@capacitor/app": "^7.1.2",
+    "@capacitor/browser": "^7.0.5",
     "@capacitor/cli": "^7.4.3",
     "@capacitor/core": "^7.4.3",
     "@capacitor/ios": "^7.4.3",
@@ -57,8 +62,9 @@
     "@tailwindcss/vite": "^4.2.1",
     "@tanstack/react-query": "^5.83.0",
     "@tanstack/react-router": "^1.168.25",
-    "@tanstack/react-start": "^1.167.50",
+    "@tanstack/react-start": "~1.168.60",
     "@tanstack/router-plugin": "^1.167.28",
+    "capacitor-secure-storage-plugin": "~0.12.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
@@ -98,5 +104,9 @@
     "typescript": "^5.8.3",
     "typescript-eslint": "^8.56.1",
     "vite": "^7.3.1"
+  },
+  "overrides": {
+    "@tanstack/react-start": "~1.168.60",
+    "@tanstack/start-server-core": "^1.169.39"
   }
 }

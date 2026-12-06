@@ -10,8 +10,10 @@ export function getApiUrl(path: string): string {
 
   const base = import.meta.env.VITE_SERVER_BASE_URL?.replace(/\/$/, "") ?? "";
   if (!base) {
-    console.warn("VITE_SERVER_BASE_URL is not set; API calls may fail on device.");
-    return normalized;
+    // A relative URL resolves against capacitor://localhost and can never reach the API.
+    const message = `VITE_SERVER_BASE_URL is not set in this native build, so ${normalized} cannot be reached. Rebuild with npm run build:mobile (or set VITE_SERVER_BASE_URL, e.g. https://clemcloset.online).`;
+    console.error(`[Clem] ${message}`);
+    throw new Error(message);
   }
 
   return `${base}${normalized}`;

@@ -51,6 +51,8 @@ function load(): ReceiptsState {
 
 let state: ReceiptsState = typeof window !== "undefined" ? load() : seed;
 const listeners = new Set<() => void>();
+/** Storage is read once per session, not on every component mount. */
+let didHydrate = false;
 
 function persist() {
   if (typeof window === "undefined") return;
@@ -159,9 +161,13 @@ export const receipts = {
 export function useReceipts() {
   const [, setHydrated] = useState(false);
   useEffect(() => {
-    state = load();
+    // Re-reading storage on a later mount would discard newer confirm/deny state.
+    if (!didHydrate) {
+      didHydrate = true;
+      state = load();
+      listeners.forEach((l) => l());
+    }
     setHydrated(true);
-    listeners.forEach((l) => l());
   }, []);
   const snap = useSyncExternalStore(
     (cb) => receipts.subscribe(cb),

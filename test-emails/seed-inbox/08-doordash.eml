@@ -1,0 +1,18 @@
+From: DoorDash <no-reply@doordash.com>
+To: testclem510@gmail.com
+Subject: DoorDash order delivered
+Date: Fri, 31 Jul 2026 16:20:34 GMT
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="clem_boundary_001"
+
+--clem_boundary_001
+Content-Type: text/plain; charset="UTF-8"
+
+Green Bowl Kitchen · $24.80
+
+--clem_boundary_001
+Content-Type: text/html; charset="UTF-8"
+
+<!DOCTYPE html><html><body><p>Green Bowl Kitchen · $24.80</p></body></html>
+
+--clem_boundary_001--

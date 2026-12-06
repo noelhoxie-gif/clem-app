@@ -1,4 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { toast } from "sonner";
+import { httpUrlOrNull } from "@/lib/safe-url";
 import {
   setDbUser,
   fetchUserData,
@@ -9,7 +11,18 @@ import {
   dbUpsertWish,
   dbDeleteWish,
 } from "./db";
-import { wearLog } from "./wear-log";
+import { todayISO, wearLog } from "./wear-log";
+import { mergePlanIntoFolder, type MergeResult } from "./itinerary-merge";
+import type { SavedDay } from "./itinerary-plan";
+import { correctAccessoryCategory, correctKnitCategory } from "./categorize";
+import { applyAttributeCache, rememberAttributes, type ItemAttributes } from "./attributes";
+import {
+  applyWishExtras,
+  cleanProductTitle,
+  inferWishDetails,
+  rememberWishExtras,
+  type WishDetails,
+} from "./wish-details";
 import sweater from "@/assets/item-sweater.jpg";
 import dress from "@/assets/item-dress.jpg";
 import trench from "@/assets/item-trench.jpg";
@@ -111,6 +124,8 @@ export interface Item {
   favorite?: boolean;
   memory?: MemoryMeta;
   departing?: DepartingMeta;
+  /** How dressy, warm, patterned and fitted the piece is. Filled in by the AI or by word rules. */
+  attributes?: ItemAttributes;
 }
 
 /** Returns the effective status, defaulting to "active" for legacy items. */
@@ -147,6 +162,8 @@ export interface WishItem {
   brand?: string;
   description?: string;
   price?: string;
+  /** Category, colour, season and ratings, so the piece is complete when it moves to the closet. */
+  details?: WishDetails;
   createdAt: number;
 }
 
@@ -260,18 +277,51 @@ const seed: ClosetState = {
 };
 
 
+/**
+ * Bags and jewelry saved before the shared categorizer existed could land under
+ * Tops, which then offers a purse as the top half of an outfit. This runs once
+ * per closet — after that a hand-picked category always wins.
+ */
+function repairCategories(items: Item[]): Item[] {
+  return items.map((i) => {
+    const category = correctKnitCategory(i.name, correctAccessoryCategory(i.name, i.category));
+    return category === i.category ? i : { ...i, category };
+  });
+}
+
+const REPAIR_KEY = "clem.closet.categoryRepair.v2";
+
+function repairDone(scope: string): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    return localStorage.getItem(`${REPAIR_KEY}.${scope}`) === "done";
+  } catch {
+    return true;
+  }
+}
+
+function markRepairDone(scope: string) {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(`${REPAIR_KEY}.${scope}`, "done");
+  } catch {
+    /* non-fatal */
+  }
+}
+
 function load(): ClosetState {
   if (typeof window === "undefined") return seed;
   try {
     const raw = localStorage.getItem(KEY);
     if (!raw) return seed;
     const parsed = JSON.parse(raw) as Partial<ClosetState>;
-    return { items: seed.items, folders: seed.folders, wishlist: [], ...parsed };
+    const merged = { items: seed.items, folders: seed.folders, wishlist: [], ...parsed };
+    if (repairDone("local")) return merged;
+    return { ...merged, items: repairCategories(merged.items) };
   } catch {
     return seed;
   }
 }
-
 
 let state: ClosetState = typeof window !== "undefined" ? load() : seed;
 const listeners = new Set<() => void>();
@@ -298,6 +348,15 @@ function setState(next: ClosetState) {
   persist();
 }
 
+/** Persisted state is read once per session, not on every component mount. */
+let didHydrate = false;
+
+function hydrateFromStorage() {
+  setState(load());
+  // The repaired items are now persisted, so the one-time pass is spent.
+  markRepairDone("local");
+}
+
 export const closet = {
   subscribe(cb: () => void) {
     listeners.add(cb);
@@ -309,23 +368,67 @@ export const closet = {
   /** Called by AuthProvider when user logs in/out. Loads cloud data into the store. */
   async syncUser(userId: string | null) {
     setDbUser(userId);
+    // The cloud snapshot is authoritative — keep a later mount from re-reading
+    // localStorage over the top of it.
+    didHydrate = true;
     if (!userId) {
       // Signed out — restore seed/local data
-      setState(load());
+      hydrateFromStorage();
       return;
     }
-    const data = await fetchUserData(userId);
+    let data: Awaited<ReturnType<typeof fetchUserData>>;
+    try {
+      data = await fetchUserData(userId);
+    } catch (e) {
+      console.error("[Clem] load closet failed:", e instanceof Error ? e.message : "network error");
+      toast.error("Couldn't load your closet from the server. Showing what's on this device.", { id: "clem-load-error" });
+      return;
+    }
+    if (data.error) {
+      // Keep the local copy rather than replacing it with an empty closet.
+      console.error("[Clem] load closet failed:", data.error);
+      toast.error(`Couldn't load your closet (${data.error}). Showing what's on this device.`, { id: "clem-load-error" });
+      return;
+    }
+    const scope = `cloud.${userId}`;
+    const needsRepair = !repairDone(scope);
     // Authenticated users always see only their own items (empty closet for new users)
-    setState({ items: data.items, folders: data.folders, wishlist: data.wishlist });
+    const items = applyAttributeCache(needsRepair ? repairCategories(data.items) : data.items);
+    setState({ items, folders: data.folders, wishlist: applyWishExtras(data.wishlist) });
+    if (needsRepair) {
+      // Write refiled items back so the correction follows the user across devices
+      items.forEach((item, i) => { if (item !== data.items[i]) dbUpsertItem(item); });
+      markRepairDone(scope);
+    }
   },
-  addItem(input: Omit<Item, "id" | "createdAt">) {
+  addItem(input: Omit<Item, "id" | "createdAt">, opts: { saveToCloud?: boolean } = {}) {
     const item: Item = { status: "active", ...input, id: crypto.randomUUID(), createdAt: Date.now() };
     setState({ ...state, items: [item, ...state.items] });
-    dbUpsertItem(item);
+    if (item.attributes) rememberAttributes(item.id, item.attributes);
+    if (opts.saveToCloud !== false) dbUpsertItem(item);
     return item;
   },
+  /** Stores the AI's description of a piece, on this device and in the cloud. */
+  setAttributes(id: string, attributes: ItemAttributes) {
+    setState({ ...state, items: state.items.map((i) => (i.id === id ? { ...i, attributes } : i)) });
+    rememberAttributes(id, attributes);
+    const updated = state.items.find((i) => i.id === id);
+    if (updated) dbUpsertItem(updated);
+  },
+  /** Removes an item that was never saved to the cloud, so there is nothing to delete remotely. */
+  discardItem(id: string) {
+    setState({ ...state, items: state.items.filter((i) => i.id !== id) });
+  },
   updateItem(id: string, patch: Partial<Pick<Item, "name" | "brand" | "color" | "category" | "season" | "image">>) {
-    setState({ ...state, items: state.items.map((i) => (i.id === id ? { ...i, ...patch } : i)) });
+    // Editing what the piece is makes its description stale, so it is worked out again.
+    const redescribe = "name" in patch || "color" in patch || "category" in patch || "season" in patch;
+    setState({
+      ...state,
+      items: state.items.map((i) =>
+        i.id === id ? { ...i, ...patch, ...(redescribe ? { attributes: undefined } : {}) } : i,
+      ),
+    });
+    if (redescribe) rememberAttributes(id, undefined);
     const updated = state.items.find((i) => i.id === id);
     if (updated) dbUpsertItem({ ...updated, ...patch });
   },
@@ -404,7 +507,8 @@ export const closet = {
         return { ...f, itemIds, [key]: rec };
       }),
     });
-    if (isAdding) wearLog.log({ date, itemIds: [itemId] });
+    // Planning a future day is not wearing it, so only today and past days go in the wear history.
+    if (isAdding && date <= todayISO()) wearLog.log({ date, itemIds: [itemId] });
     const updated = state.folders.find((f) => f.id === folderId);
     if (updated) dbUpsertFolder(updated);
   },
@@ -450,56 +554,108 @@ export const closet = {
     const updated = state.folders.find((f) => f.id === id);
     if (updated) dbUpsertFolder({ ...updated, ...patch });
   },
+  /**
+   * Adds the looks of an itinerary plan to a trip: each day's daytime and evening look, for the
+   * days inside the trip's dates. A day the user already pinned pieces to is left as it is.
+   * Returns what happened, or null if the folder doesn't exist.
+   */
+  applyPlanToFolder(folderId: string, planDays: SavedDay[]): MergeResult | null {
+    const folder = state.folders.find((f) => f.id === folderId);
+    if (!folder) return null;
+    const result = mergePlanIntoFolder(folder, planDays, new Set(state.items.map((i) => i.id)));
+    if (result.appliedLooks === 0) return result;
+    setState({ ...state, folders: state.folders.map((f) => (f.id === folderId ? result.folder : f)) });
+    dbUpsertFolder(result.folder);
+    return result;
+  },
   addWish(input: Omit<WishItem, "id" | "createdAt">) {
+    // Only real web links are saved, so a wishlist entry can never become a javascript:/data: link.
+    const url = httpUrlOrNull(input.url);
+    if (!url) return null;
     // Dedupe by URL
-    if (state.wishlist.some((w) => w.url === input.url)) return null;
-    const w: WishItem = { ...input, id: crypto.randomUUID(), createdAt: Date.now() };
+    if (state.wishlist.some((w) => w.url === url)) return null;
+    const w: WishItem = { ...input, url, id: crypto.randomUUID(), createdAt: Date.now() };
+    // Work out category, colour, season and ratings now, so the piece is complete later.
+    w.details = input.details ?? inferWishDetails(w);
     setState({ ...state, wishlist: [w, ...(state.wishlist ?? [])] });
+    rememberWishExtras(w.id, { price: w.price, details: w.details });
     dbUpsertWish(w);
     return w;
   },
   removeWish(id: string) {
     setState({ ...state, wishlist: (state.wishlist ?? []).filter((w) => w.id !== id) });
+    rememberWishExtras(id, undefined);
     dbDeleteWish(id);
   },
-  updateWish(id: string, patch: Partial<Pick<WishItem, "image" | "title" | "brand" | "description">>) {
-    const updated = (state.wishlist ?? []).map((w) => w.id === id ? { ...w, ...patch } : w);
+  updateWish(id: string, patch: Partial<Pick<WishItem, "image" | "title" | "brand" | "description" | "price" | "details">>) {
+    const updated = (state.wishlist ?? []).map((w) => {
+      if (w.id !== id) return w;
+      const next = { ...w, ...patch };
+      // A new title or description can change what the piece is, so the guess is redone
+      // (unless the caller supplied details, such as the AI's).
+      if (!("details" in patch) && ("title" in patch || "description" in patch)) next.details = inferWishDetails(next);
+      return next;
+    });
     setState({ ...state, wishlist: updated });
     const w = updated.find((x) => x.id === id);
-    if (w) dbUpsertWish(w);
+    if (w) {
+      rememberWishExtras(id, { price: w.price, details: w.details });
+      dbUpsertWish(w);
+    }
   },
   hasWishUrl(url: string) {
     return (state.wishlist ?? []).some((w) => w.url === url);
   },
-  promoteWishToCloset(id: string, category: Category = "Tops", season: Season = "Year-round") {
+  /**
+   * Moves a wishlist entry into the closet with everything it needs: a clean name, brand,
+   * category, colour, season, the photo, and the ratings of how dressy and warm it is.
+   * Anything the caller overrides replaces the guess.
+   */
+  promoteWishToCloset(
+    id: string,
+    overrides: Partial<Pick<Item, "category" | "season" | "color" | "name" | "brand">> = {},
+  ): Item | null {
     const w = (state.wishlist ?? []).find((x) => x.id === id);
-    if (!w) return;
-    const item: Item = {
-      id: crypto.randomUUID(),
-      name: w.title,
-      brand: w.brand,
-      category,
-      season,
-      image: w.image || "",
-      createdAt: Date.now(),
-    };
-    setState({
-      ...state,
-      items: [item, ...state.items],
-      wishlist: state.wishlist.filter((x) => x.id !== id),
-    });
-    dbUpsertItem(item);
+    if (!w) return null;
+    const details = w.details ?? inferWishDetails(w);
+    const category = overrides.category ?? details.category;
+    const season = overrides.season ?? details.season;
+    const color = overrides.color ?? details.color;
+    // The ratings were worked out for the original category, colour and season.
+    const unchanged = category === details.category && season === details.season && color === details.color;
+    const image = w.image ?? "";
+    const item = closet.addItem(
+      {
+        name: overrides.name ?? cleanProductTitle(w.title, w.url, w.brand),
+        brand: overrides.brand ?? w.brand,
+        color,
+        category,
+        season,
+        image,
+        attributes: unchanged ? details.attributes : undefined,
+      },
+      // A photo held on this device is uploaded first, and the item is saved when that is done.
+      { saveToCloud: !image.startsWith("data:") },
+    );
+    setState({ ...state, wishlist: state.wishlist.filter((x) => x.id !== id) });
+    rememberWishExtras(id, undefined);
     dbDeleteWish(id);
+    return item;
   },
 };
 
 
 export function useCloset() {
-  const [hydrated, setHydrated] = useState(false);
+  const [hydrated, setHydrated] = useState(didHydrate);
   useEffect(() => {
-    state = load();
+    // Read persisted state once per session. Re-reading it on every mount would
+    // replace live state — including edits and cloud-synced items — with an
+    // older localStorage snapshot, so saved changes appeared to revert.
+    if (!didHydrate) {
+      didHydrate = true;
+      hydrateFromStorage();
+    }
     setHydrated(true);
-    listeners.forEach((l) => l());
   }, []);
   const snap = useSyncExternalStore(
     (cb) => closet.subscribe(cb),

@@ -1,7 +1,7 @@
 {
   "name": "Clem",
   "short_name": "Clem",
-  "description": "Your digital closet",
+  "description": "Digital closet app — organize clothes you own, plan outfits, and optionally import clothing purchases from Gmail.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#F5F2EC",

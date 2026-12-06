@@ -1,6 +1,8 @@
 import type { Item, Season } from "./store";
 import type { UserProfile } from "./profile";
 import { buildOutfits } from "./looks";
+import { currentLookOptions } from "./look-context";
+import { packForTempC } from "./weather";
 
 export interface MorningWeather {
   tempC: number;
@@ -26,20 +28,19 @@ export function greetingFor(
   rushed = false,
 ): string {
   const n = (name ?? "").trim();
-  const who = n.length > 0 ? n : "love";
-  if (rushed) return `Quick, ${who} — here's your move.`;
+  const who = n.length > 0 ? n : null;
+  if (rushed) return who ? `Quick, ${who} — here's your move.` : "Quick — here's your move.";
   const moment = momentFor(hour);
   switch (moment) {
     case "Morning":
-      return hour < 8
-        ? `Good morning, ${who}. Let's get you dressed.`
-        : `Morning, ${who}. You've got this.`;
+      if (hour < 8) return who ? `Good morning, ${who}. Let's get you dressed.` : "Good morning. Let's get you dressed.";
+      return who ? `Morning, ${who}. You've got this.` : "Morning. You've got this.";
     case "Midday":
-      return `Hey ${who} — what's the next thing?`;
+      return who ? `Hey ${who} — what's the next thing?` : "Hey — what's the next thing?";
     case "After work":
-      return `Evening, ${who}. Reset and re-style.`;
+      return who ? `Evening, ${who}. Reset and re-style.` : "Evening. Reset and re-style.";
     case "Tonight":
-      return `Tonight, ${who} — make it count.`;
+      return who ? `Tonight, ${who} — make it count.` : "Tonight — make it count.";
   }
 }
 
@@ -144,9 +145,7 @@ const WEATHER_CODE_LABEL: Record<number, string> = {
 };
 
 function packFor(tempC: number): Season {
-  if (tempC >= 22) return "Warm";
-  if (tempC <= 12) return "Cold";
-  return "Year-round";
+  return packForTempC(tempC);
 }
 
 async function reverseGeocode(lat: number, lon: number): Promise<string | undefined> {
@@ -316,7 +315,8 @@ export function pickLookFromLookbook(
   seed: number,
   moment: MomentTag = momentFor(),
 ): TodayLook | null {
-  const looks = buildOutfits(items, seed);
+  const lookOptions = currentLookOptions(items);
+  const looks = buildOutfits(items, seed, pack, undefined, lookOptions);
   if (looks.length === 0) return buildTodayLook(items, pack, occasion, seed, moment);
   const mood = moodFor(moment);
 
@@ -328,17 +328,20 @@ export function pickLookFromLookbook(
       .join(" ");
     const t = `${o.title} ${o.vibe} ${pieces}`.toLowerCase();
     let s = 0;
-    if (occasion === "Event" && /(evening|paris|gallery|cocktail|night)/.test(t)) s += 3;
-    if (occasion === "Work" && /(studio|composition|quiet|tailored)/.test(t)) s += 3;
-    if (occasion === "Weekend" && /(sunday|coastal|lunch|bookshop)/.test(t)) s += 3;
+    // Match the look's occasion, then how dressy it is against what the time of day calls for.
+    if (occasion === "Event" && o.occasion === "evening") s += 4;
+    if (occasion === "Work" && o.occasion === "work") s += 4;
+    if (occasion === "Work" && o.occasion === "smart") s += 2;
+    if (occasion === "Weekend" && (o.occasion === "weekend" || o.occasion === "casual")) s += 4;
+    // The polish dial (and what "too formal" taught) moves the target for the time of day.
+    const target = (mood === "Formal" ? 3.8 : 2.4) + (lookOptions.prefs?.formalityShift ?? 0);
+    if (typeof o.formality === "number") s -= Math.abs(o.formality - target) * 3;
     if (mood === "Formal") {
-      if (/(polished|studio|composition|quiet|blazer|trouser|tailored|button|poplin|blouse|topcoat|trench|structured|pointed|midi|loafer|flat)/.test(t)) s += 5;
       if (/(playful|sequin|halter|crop|mini|stiletto)/.test(t)) s -= 5;
-    } else {
-      if (/(playful|evening|paris|gallery|night|sequin|satin|silk|slip|halter|crop|mini|leather|heel|stiletto|gold|chain|hoop)/.test(t)) s += 5;
-      if (/(button|poplin|trouser|topcoat)/.test(t)) s -= 2;
+    } else if (/(playful|sequin|satin|silk|slip|halter|mini|leather|heel|stiletto|gold|chain|hoop)/.test(t)) {
+      s += 3;
     }
-    return { o, s };
+        return { o, s };
   }).sort((a, b) => b.s - a.s);
 
   const bestScore = scored[0].s;

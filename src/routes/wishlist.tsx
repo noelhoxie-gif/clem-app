@@ -1,10 +1,15 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
 import { useRef, useState, useMemo, useEffect } from "react";
 import { Heart, Link2, Loader2, Search, ShirtIcon, ExternalLink, X, Camera, Sparkles, ArrowUpRight } from "lucide-react";
 import { PageShell } from "@/components/vesti/PageShell";
 import { useCloset, closet } from "@/lib/vesti/store";
 import { useProfile } from "@/lib/vesti/profile";
+import { geminiFetch } from "@/lib/api/ai";
 import { scrapeProduct, searchProducts, identifyFromImage, type ScrapedItem } from "@/lib/api/wishlist.functions";
+import { savePromotedPhoto } from "@/lib/vesti/item-photo";
+import { completeWishes } from "@/lib/vesti/wish-details-ai";
+import { inferWishDetails } from "@/lib/vesti/wish-details";
 
 export const Route = createFileRoute("/wishlist")({
   head: () => ({
@@ -249,8 +254,6 @@ function shopName(brand: string, index = 0): string {
 }
 
 async function callGeminiPhotoRecs(query: string, description: string): Promise<PhotoRec[]> {
-  const key = import.meta.env.VITE_GEMINI_API_KEY as string | undefined;
-  if (!key) return [];
   const prompt = `You are Clem, a fashion finder. The user photographed this exact item:
 Search query: "${query}"
 Description: "${description}"
@@ -260,17 +263,10 @@ Recommend exactly 3 near-identical versions of THIS specific item — same garme
 Return ONLY valid JSON:
 {"recs":[{"name":"exact product name as listed on the retailer site","brand":"real brand name","category":"Tops|Bottoms|Dresses|Shoes|Accessories|Outerwear","priceRange":"$X–$Y","why":"one sentence on why this is a near-identical match"}]}`;
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${key}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.7, maxOutputTokens: 512, responseMimeType: "application/json" },
-        }),
-      },
-    );
+    const res = await geminiFetch("gemini-3.1-flash-lite", {
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.7, maxOutputTokens: 512, responseMimeType: "application/json" },
+    });
     if (!res.ok) return [];
     const json = await res.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
     const raw = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
@@ -284,6 +280,24 @@ Return ONLY valid JSON:
 function WishlistPage() {
   const { wishlist, hydrated } = useCloset();
   const { profile } = useProfile();
+  const navigate = useNavigate();
+
+  // Fill in anything a saved piece is missing (photo, description, colour, category), so it is
+  // complete when it moves to the closet.
+  useEffect(() => {
+    if (hydrated && wishlist.length > 0) void completeWishes(wishlist);
+  }, [hydrated, wishlist]);
+
+  const moveToCloset = (wishId: string) => {
+    const item = closet.promoteWishToCloset(wishId);
+    if (!item) return;
+    // Keep the photo in the closet's own storage rather than a link to the shop's website.
+    void savePromotedPhoto(item.id, item.image);
+    toast.success("Added to your closet", {
+      description: [item.category, item.color, item.season].filter(Boolean).join(" · "),
+      action: { label: "Edit", onClick: () => void navigate({ to: "/item/$itemId", params: { itemId: item.id } }) },
+    });
+  };
   const { mode: urlMode } = Route.useSearch();
   const mode = (["wishlist", "discover"].includes(urlMode) ? urlMode : "wishlist") as Mode;
   const [url, setUrl] = useState("");
@@ -449,16 +463,7 @@ function WishlistPage() {
           >
             Discover
           </Link>
-          <Link
-            to="/before-you-buy"
-            className="flex-1 rounded-full py-2 text-xs font-medium uppercase tracking-[0.18em] transition text-center text-ink/60"
-          >
-            Before you buy
-          </Link>
         </div>
-
-
-
 
         <input
           ref={wishImgRef}
@@ -560,9 +565,21 @@ function WishlistPage() {
                       <a href={w.url} target="_blank" rel="noreferrer" className="block text-xs leading-tight line-clamp-2 mt-0.5 hover:underline">
                         {w.title}
                       </a>
+                      {w.description && (
+                        <p className="text-[10px] text-muted-foreground leading-snug line-clamp-2 mt-1">{w.description}</p>
+                      )}
+                      {(() => {
+                        // What the piece will be filed as when it moves to the closet.
+                        const d = w.details ?? inferWishDetails(w);
+                        return (
+                          <p className="text-[9px] uppercase tracking-[0.14em] text-mint mt-1.5">
+                            {[d.category, d.color ?? "Colour not found", d.season].join(" · ")}
+                          </p>
+                        );
+                      })()}
                       <div className="flex gap-2 mt-2.5">
                         <button
-                          onClick={() => closet.promoteWishToCloset(w.id)}
+                          onClick={() => moveToCloset(w.id)}
                           className="flex-1 rounded-full bg-mauve text-cream py-1.5 text-[10px] font-medium uppercase tracking-wider active:scale-95 transition inline-flex items-center justify-center gap-1"
                         >
                           <ShirtIcon className="size-3" /> To closet
@@ -819,14 +836,6 @@ function WishlistPage() {
             )}
           </>
         )}
-
-        <div className="mt-8 p-4 rounded-2xl bg-mint-soft/30 border border-border">
-          <p className="text-[10px] uppercase tracking-[0.18em] text-mint mb-1">Coming soon</p>
-          <p className="text-xs leading-relaxed">
-            A Clem browser extension so you can heart pieces straight from any retailer.{" "}
-            <Link to="/profile" className="underline">Read the roadmap →</Link>
-          </p>
-        </div>
       </section>
     </PageShell>
   );

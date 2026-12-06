@@ -1,0 +1,104 @@
+From: Madewell <orders@madewell.com>
+To: testclem510@gmail.com
+Subject: Your Madewell order confirmation · #MW-8842103
+Date: Fri, 31 Jul 2026 16:20:34 GMT
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="clem_boundary_001"
+
+--clem_boundary_001
+Content-Type: text/plain; charset="UTF-8"
+
+Your Madewell order confirmation · #MW-8842103 { "@context": "https://schema.org", "@type": "Order", "merchant": { "@type": "Organization", "name": "Madewell" }, "orderNumber": "MW-8842103", "orderDate": "2026-07-28", "orderStatus": "https://schema.org/OrderProcessing", "orderedItem": [{ "@type": "OrderItem", "orderedItem": { "@type": "Product", "name": "The Perfect Vintage Jean", "brand": { "@typ
+
+--clem_boundary_001
+Content-Type: text/html; charset="UTF-8"
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Your Madewell order confirmation · #MW-8842103</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Order",
+    "merchant": { "@type": "Organization", "name": "Madewell" },
+    "orderNumber": "MW-8842103",
+    "orderDate": "2026-07-28",
+    "orderStatus": "https://schema.org/OrderProcessing",
+    "orderedItem": [{
+      "@type": "OrderItem",
+      "orderedItem": {
+        "@type": "Product",
+        "name": "The Perfect Vintage Jean",
+        "brand": { "@type": "Brand", "name": "Madewell" },
+        "color": "Lucas Wash"
+      },
+      "orderQuantity": 1,
+      "orderItemPrice": {
+        "@type": "PriceSpecification",
+        "price": "128.00",
+        "priceCurrency": "USD"
+      }
+    }]
+  }
+  </script>
+  <style>
+    body { margin:0; background:#f6f4f1; font-family: Georgia, 'Times New Roman', serif; color:#1c1c1c; }
+    .wrap { max-width:600px; margin:32px auto; background:#fff; }
+    .hdr { padding:28px 36px; border-bottom:1px solid #e6e1da; }
+    .brand { font-size:22px; letter-spacing:4px; text-transform:uppercase; }
+    .tag { font-family: Arial, sans-serif; font-size:10px; letter-spacing:2px; color:#8a8278; text-transform:uppercase; margin-top:6px; }
+    .body { padding:32px 36px; }
+    .hi { font-size:24px; margin:0 0 8px; }
+    .sub { font-family: Arial, sans-serif; font-size:13px; color:#666; line-height:1.6; }
+    .meta { font-family: Arial, sans-serif; font-size:12px; color:#8a8278; margin:22px 0; }
+    .item { display:flex; gap:18px; border:1px solid #e6e1da; padding:18px; }
+    .item img { width:110px; height:140px; object-fit:cover; }
+    .name { font-size:16px; margin:0 0 6px; }
+    .det { font-family: Arial, sans-serif; font-size:12px; color:#666; line-height:1.8; }
+    .price { font-family: Arial, sans-serif; font-size:15px; font-weight:700; margin-top:10px; }
+    .tot { font-family: Arial, sans-serif; font-size:13px; margin-top:24px; }
+    .tot div { display:flex; justify-content:space-between; margin-bottom:6px; color:#666; }
+    .tot .g { color:#1c1c1c; font-weight:700; border-top:1px solid #1c1c1c; padding-top:10px; margin-top:8px; }
+    .ftr { background:#1c1c1c; color:#999; font-family: Arial, sans-serif; font-size:10px; text-align:center; padding:20px; letter-spacing:0.5px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hdr">
+      <div class="brand">Madewell</div>
+      <div class="tag">Order Confirmation</div>
+    </div>
+    <div class="body">
+      <p class="hi">Thanks for your order.</p>
+      <p class="sub">Hi Clem — we’re getting The Perfect Vintage Jean ready to ship. You’ll get a tracking note when it leaves our warehouse.</p>
+      <p class="meta">Order #MW-8842103 · Placed July 28, 2026</p>
+      <div class="item">
+        <img src="https://images.unsplash.com/photo-1542272604-787c3835535d?auto=format&amp;fit=crop&amp;w=400&amp;q=80" alt="The Perfect Vintage Jean in Lucas Wash" />
+        <div>
+          <p class="name">The Perfect Vintage Jean</p>
+          <p class="det">
+            Color: Lucas Wash<br/>
+            Size: 27<br/>
+            Rise: High<br/>
+            Qty: 1
+          </p>
+          <p class="price">$128.00</p>
+        </div>
+      </div>
+      <div class="tot">
+        <div><span>Subtotal</span><span>$128.00</span></div>
+        <div><span>Shipping</span><span>Free</span></div>
+        <div><span>Tax</span><span>$10.24</span></div>
+        <div class="g"><span>Order Total</span><span>$138.24</span></div>
+      </div>
+    </div>
+    <div class="ftr">Madewell · 28 Greene Street, New York, NY 10013 · This is a Clem test receipt</div>
+  </div>
+</body>
+</html>
+
+
+--clem_boundary_001--

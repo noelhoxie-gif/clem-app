@@ -58,31 +58,34 @@ function buildPrompt(category: string, style: StudioStyle = "studio", descriptio
  * Upload base64 image to Supabase Storage so Grok gets a public HTTPS URL
  * with a proper file extension (.jpg/.png/.webp) — Grok validates the extension.
  */
-async function uploadTempImage(base64DataUrl: string): Promise<{ url: string; path: string }> {
+async function uploadTempImage(
+  image: { mimeType: string; buffer: Buffer },
+  userId: string,
+  userToken: string,
+): Promise<{ url: string; path: string }> {
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) throw new Error("Supabase credentials not configured");
 
-  const [header, base64] = base64DataUrl.split(",");
-  const mimeMatch = header?.match(/data:([^;]+)/);
-  const mimeType = mimeMatch?.[1] ?? "image/jpeg";
-  const ext = mimeType === "image/jpeg" ? "jpg" : (mimeType.split("/")[1] ?? "jpg");
-  const buffer = Buffer.from(base64, "base64");
+  const { mimeType, buffer } = image;
+  const ext = mimeType === "image/jpeg" ? "jpg" : mimeType === "image/png" ? "png" : "webp";
 
-  const path = `studio-temp/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  // Under the user's own folder (same as closet uploads), so it is written with the user's
+  // token, never the anon key, and account deletion removes any leftovers.
+  const path = `${userId}/studio-temp/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
 
   const res = await fetch(`${SUPABASE_URL}/storage/v1/object/closet-images/${path}`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+      Authorization: `Bearer ${userToken}`,
       apikey: SUPABASE_ANON_KEY,
       "Content-Type": mimeType,
-      "x-upsert": "true",
     },
     body: buffer,
   });
 
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(`Temp image upload failed ${res.status}: ${err.slice(0, 200)}`);
+    console.error("studio: temp upload failed", res.status, err.slice(0, 200));
+    throw new Error("Temp image upload failed");
   }
 
   return {
@@ -92,12 +95,12 @@ async function uploadTempImage(base64DataUrl: string): Promise<{ url: string; pa
 }
 
 /** Delete temp image from Supabase after processing (best-effort cleanup). */
-async function deleteTempImage(path: string): Promise<void> {
+async function deleteTempImage(path: string, userToken: string): Promise<void> {
   if (!SUPABASE_URL || !SUPABASE_ANON_KEY) return;
   await fetch(`${SUPABASE_URL}/storage/v1/object/closet-images/${path}`, {
     method: "DELETE",
     headers: {
-      Authorization: `Bearer ${SUPABASE_ANON_KEY}`,
+      Authorization: `Bearer ${userToken}`,
       apikey: SUPABASE_ANON_KEY,
     },
   }).catch(() => { /* ignore cleanup errors */ });
@@ -105,6 +108,7 @@ async function deleteTempImage(path: string): Promise<void> {
 
 /** Download the Grok output URL server-side and return as a base64 data URL. */
 async function downloadAsBase64(url: string): Promise<string> {
+  if (!/^https:\/\//i.test(url)) throw new Error("Unexpected output URL");
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Failed to download output image: ${res.status}`);
   const contentType = res.headers.get("content-type") ?? "image/jpeg";
@@ -126,23 +130,167 @@ function extractOutputUrl(output: string[] | string | undefined): string | undef
   return output[0] || undefined;
 }
 
+// ── CORS (inlined per function; keep in sync across api/*.ts) ────────────────
+const CORS_ORIGINS = new Set([
+  "https://clemcloset.online",
+  "capacitor://localhost",
+  "ionic://localhost",
+  "https://localhost",
+  "http://localhost",
+]);
+const DEV_ORIGIN = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
+
+interface CorsRequest { method?: string; headers?: Record<string, string | string[] | undefined> }
+interface CorsResponse { setHeader(name: string, value: string): unknown; status(code: number): { end(): unknown } }
+
+/** Sets CORS headers; returns true when it fully answered an OPTIONS preflight. */
+function handleCors(req: CorsRequest, res: CorsResponse): boolean {
+  const origin = req.headers?.origin;
+  if (typeof origin === "string" && (CORS_ORIGINS.has(origin) || DEV_ORIGIN.test(origin))) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+  }
+  res.setHeader("Vary", "Origin");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  res.setHeader("Access-Control-Max-Age", "86400");
+  if (req.method === "OPTIONS") {
+    res.status(204).end();
+    return true;
+  }
+  return false;
+}
+
+// ── Auth + rate limit (inlined per function; keep in sync across api/*.ts) ───
+// The caller must be signed in: their Supabase access token is verified with
+// Supabase itself before any billed upstream call.
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function bearerToken(header: string | string[] | undefined): string | null {
+  const value = Array.isArray(header) ? header[0] : header;
+  const match = value?.match(/^Bearer\s+(\S+)\s*$/i);
+  return match ? match[1] : null;
+}
+
+/** Resolves the user id from Supabase's own view of the access token. */
+async function verifyUser(token: string | null): Promise<{ userId: string; token: string }> {
+  const supabaseUrl = (process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL ?? "").replace(/\/$/, "");
+  const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.VITE_SUPABASE_ANON_KEY ?? "";
+  if (!supabaseUrl || !anonKey) {
+    console.error("Supabase URL / anon key not configured");
+    throw new HttpError(500, "Not configured on the server.");
+  }
+  if (!token || token === anonKey) throw new HttpError(401, "Sign in to use this feature.");
+  let res: Response;
+  try {
+    res = await fetch(`${supabaseUrl}/auth/v1/user`, {
+      headers: { apikey: anonKey, Authorization: `Bearer ${token}` },
+    });
+  } catch {
+    throw new HttpError(502, "Could not reach the authentication service");
+  }
+  if (res.status === 401 || res.status === 403 || res.status === 404)
+    throw new HttpError(401, "Your session has expired. Sign in again, then retry.");
+  if (!res.ok) throw new HttpError(502, "Session check failed");
+  const user = (await res.json().catch(() => null)) as { id?: unknown } | null;
+  if (!user || typeof user.id !== "string" || !UUID.test(user.id))
+    throw new HttpError(401, "Your session has expired. Sign in again, then retry.");
+  return { userId: user.id, token };
+}
+
+const RATE_WINDOW_MS = 60_000;
+const hits = new Map<string, number[]>();
+
+/** Best effort only: serverless instances are short-lived and not shared. */
+function allowRequest(id: string, limit: number, now = Date.now()): boolean {
+  const recent = (hits.get(id) ?? []).filter((t) => now - t < RATE_WINDOW_MS);
+  if (recent.length >= limit) {
+    hits.set(id, recent);
+    return false;
+  }
+  recent.push(now);
+  hits.set(id, recent);
+  if (hits.size > 5000) hits.clear();
+  return true;
+}
+
+const STUDIO_STYLES: readonly string[] = ["studio", "editorial", "luxe", "casual"];
+const CATEGORIES: readonly string[] = ["Tops", "Bottoms", "Dresses", "Sweaters", "Shoes", "Accessories", "Outerwear"];
+const MAX_INPUT_BYTES = 3_500_000; // Vercel caps request bodies at 4.5MB
+const STUDIO_RATE_LIMIT = 6; // per user per minute; each call is a paid generation
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/** Validates `data:image/...;base64,...` and checks the bytes really are a JPEG, PNG or WebP. */
+function parseImage(value: unknown): { mimeType: string; buffer: Buffer } {
+  if (typeof value !== "string" || !value) throw new HttpError(400, "imageBase64 required");
+  let data = value.trim();
+  if (data.startsWith("data:")) {
+    const comma = data.indexOf(",");
+    if (comma < 0 || !/^data:image\/[a-z0-9.+-]+;base64$/i.test(data.slice(0, comma)))
+      throw new HttpError(400, "imageBase64 must be a base64 image");
+    data = data.slice(comma + 1);
+  }
+  if (data.length > Math.ceil(MAX_INPUT_BYTES / 3) * 4 + 4) throw new HttpError(413, "Image too large (max 3.5MB)");
+  if (!data || data.length % 4 === 1 || !BASE64.test(data)) throw new HttpError(400, "imageBase64 must be valid base64");
+  const buffer = Buffer.from(data, "base64");
+  if (buffer.length > MAX_INPUT_BYTES) throw new HttpError(413, "Image too large (max 3.5MB)");
+  let mimeType: string | null = null;
+  if (buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) mimeType = "image/jpeg";
+  else if (buffer.subarray(0, 4).toString("hex") === "89504e47") mimeType = "image/png";
+  else if (buffer.subarray(0, 4).toString("ascii") === "RIFF" && buffer.subarray(8, 12).toString("ascii") === "WEBP")
+    mimeType = "image/webp";
+  if (!mimeType) throw new HttpError(400, "Unsupported image type (use JPEG, PNG or WebP)");
+  return { mimeType, buffer };
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export default async function handler(req: any, res: any) {
+  if (handleCors(req, res)) return;
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
 
-  const { imageBase64, category, style, description } = req.body as { imageBase64?: string; category?: string; style?: string; description?: string };
-  if (!imageBase64) return res.status(400).json({ error: "imageBase64 required" });
-  if (!REPLICATE_API_KEY) return res.status(500).json({ error: "REPLICATE_API_KEY not configured on server" });
+  let userId: string;
+  let userToken: string;
+  let image: { mimeType: string; buffer: Buffer };
+  let prompt: string;
+  try {
+    ({ userId, token: userToken } = await verifyUser(bearerToken(req.headers?.authorization)));
+    if (!allowRequest(`studio:${userId}`, STUDIO_RATE_LIMIT))
+      throw new HttpError(429, "Too many studio edits. Try again in a minute.");
 
-  const prompt = buildPrompt(category ?? "", (style as StudioStyle) ?? "studio", description);
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as {
+      imageBase64?: unknown; category?: unknown; style?: unknown; description?: unknown;
+    };
+    image = parseImage(body.imageBase64);
+    if (body.category != null && !(typeof body.category === "string" && CATEGORIES.includes(body.category)))
+      throw new HttpError(400, "Invalid category");
+    if (body.style != null && !(typeof body.style === "string" && STUDIO_STYLES.includes(body.style)))
+      throw new HttpError(400, "Invalid style");
+    const description = typeof body.description === "string"
+      ? body.description.replace(/[\r\n]+/g, " ").trim().slice(0, 80) || undefined
+      : undefined;
+    if (!REPLICATE_API_KEY) return res.status(500).json({ error: "Studio is not configured on the server." });
+    prompt = buildPrompt((body.category as string | null | undefined) ?? "", (body.style as StudioStyle | null | undefined) ?? "studio", description);
+  } catch (err) {
+    if (err instanceof HttpError) return res.status(err.status).json({ error: err.message });
+    return res.status(500).json({ error: "Studio edit failed" });
+  }
 
   // Upload to Supabase to get a public HTTPS URL with file extension for Grok
   let tempPath: string;
   let imageUrl: string;
   try {
-    ({ url: imageUrl, path: tempPath } = await uploadTempImage(imageBase64));
+    ({ url: imageUrl, path: tempPath } = await uploadTempImage(image, userId, userToken));
   } catch (e) {
-    return res.status(500).json({ error: e instanceof Error ? e.message : "Image upload failed" });
+    console.error("studio: upload error", e instanceof Error ? e.message : "unknown");
+    return res.status(500).json({ error: "Couldn't prepare the image. Please try again." });
   }
 
   // Call Grok Imagine Image
@@ -162,26 +310,33 @@ export default async function handler(req: any, res: any) {
 
     if (!createRes.ok) {
       const err = await createRes.text();
-      deleteTempImage(tempPath);
-      return res.status(createRes.status).json({ error: `Replicate error ${createRes.status}: ${err.slice(0, 300)}` });
+      deleteTempImage(tempPath, userToken);
+      console.error("studio: Replicate error", createRes.status, err.slice(0, 300));
+      return res.status(createRes.status === 429 ? 429 : 502).json({ error: createRes.status === 429 ? "The studio is busy right now. Try again in a minute." : "AI studio error" });
     }
 
     prediction = (await createRes.json()) as Prediction;
   } catch (e) {
-    deleteTempImage(tempPath);
-    return res.status(500).json({ error: `Network error: ${e instanceof Error ? e.message : String(e)}` });
+    deleteTempImage(tempPath, userToken);
+    console.error("studio: network error", e instanceof Error ? e.name : "unknown");
+    return res.status(502).json({ error: "AI studio error" });
   }
 
   async function succeed(outputUrl: string) {
-    deleteTempImage(tempPath);
-    const imageData = await downloadAsBase64(outputUrl);
-    return res.json({ imageData });
+    deleteTempImage(tempPath, userToken);
+    try {
+      const imageData = await downloadAsBase64(outputUrl);
+      return res.json({ imageData });
+    } catch (e) {
+      console.error("studio: download failed", e instanceof Error ? e.message : "unknown");
+      return res.status(502).json({ error: "AI studio error" });
+    }
   }
 
   // Synchronous result (Prefer: wait resolved within 60s)
   const syncUrl = extractOutputUrl(prediction.output);
   if (prediction.status === "succeeded" && syncUrl) return succeed(syncUrl);
-  if (prediction.error) { deleteTempImage(tempPath); return res.status(500).json({ error: prediction.error }); }
+  if (prediction.error) { deleteTempImage(tempPath, userToken); console.error("studio: prediction error", String(prediction.error).slice(0, 200)); return res.status(502).json({ error: "AI studio error" }); }
 
   // Async polling fallback
   const pollUrl = prediction.urls?.get ?? `https://api.replicate.com/v1/predictions/${prediction.id}`;
@@ -192,10 +347,10 @@ export default async function handler(req: any, res: any) {
       const p = (await pollRes.json()) as Prediction;
       const pollOutputUrl = extractOutputUrl(p.output);
       if (p.status === "succeeded" && pollOutputUrl) return succeed(pollOutputUrl);
-      if (p.status === "failed" || p.error) { deleteTempImage(tempPath); return res.status(500).json({ error: p.error ?? "Prediction failed" }); }
+      if (p.status === "failed" || p.error) { deleteTempImage(tempPath, userToken); console.error("studio: prediction failed", String(p.error ?? "").slice(0, 200)); return res.status(502).json({ error: "AI studio error" }); }
     } catch { /* retry */ }
   }
 
-  deleteTempImage(tempPath);
+  deleteTempImage(tempPath, userToken);
   return res.status(504).json({ error: "Timed out waiting for Grok — try again" });
 }

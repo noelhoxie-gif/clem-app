@@ -1,8 +1,12 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { toast } from "sonner";
+import { SITE_URL } from "@/lib/site";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageShell } from "@/components/vesti/PageShell";
 import { useCloset, closet, type Item, type Season, type DaySlot } from "@/lib/vesti/store";
-import { getTripWeather, type WeatherSummary } from "@/lib/vesti/weather";
+import { getTripWeather, type WeatherDay, type WeatherSummary } from "@/lib/vesti/weather";
+import { completeLook } from "@/lib/vesti/looks";
+import { currentLookOptions } from "@/lib/vesti/look-context";
 import { ArrowLeft, CalendarDays, Check, CloudSun, MapPin, Moon, Package, Plus, Share2, Sparkles, Sun, Trash2 } from "lucide-react";
 
 export const Route = createFileRoute("/folders/$folderId")({
@@ -38,7 +42,6 @@ function FolderDetail() {
   const [weather, setWeather] = useState<WeatherSummary | null>(null);
   const [loadingWx, setLoadingWx] = useState(false);
   const [wxError, setWxError] = useState<string | null>(null);
-  const [pickingDay, setPickingDay] = useState<string | null>(null);
   const navigate = useNavigate();
 
   const inFolder = useMemo(() => items.filter((i) => folder?.itemIds.includes(i.id)), [items, folder]);
@@ -59,6 +62,7 @@ function FolderDetail() {
     const set = new Set<string>();
     if (!folder) return set;
     Object.values(folder.dayAssignments ?? {}).forEach((ids) => ids.forEach((id) => set.add(id)));
+    Object.values(folder.nightAssignments ?? {}).forEach((ids) => ids.forEach((id) => set.add(id)));
     return set;
   }, [folder]);
 
@@ -92,47 +96,67 @@ function FolderDetail() {
     })();
   }, [folder?.destination, folder?.startDate, folder?.endDate, folder]);
 
-  // Build per-day outfits for both Day and Night.
+  // The days of the trip, each with its forecast when one is available.
+  const plannedDays = useMemo(() => {
+    const forecasts = new Map((weather?.days ?? []).map((d) => [d.date, d]));
+    if (tripDaysArray.length > 0) {
+      return tripDaysArray.map((date): { date: string; forecast?: WeatherDay } => ({ date, forecast: forecasts.get(date) }));
+    }
+    return (weather?.days ?? []).map((d): { date: string; forecast?: WeatherDay } => ({ date: d.date, forecast: d }));
+  }, [tripDaysArray, weather]);
+
+  // One plan per day, with a Daytime and an Evening look. Pinned items always show; days with a
+  // forecast also get automatic suggestions to fill the gaps.
   const dayByDay = useMemo(() => {
-    if (!weather || !folder) return [];
+    if (!folder) return [];
     const pool: Item[] = inFolder.length >= 4 ? inFolder : [...inFolder, ...recommended];
-    const pickFor = (day: { pack: Season }, cat: Item["category"], dayIdx: number, exclude: Set<string>, offset = 0): Item | undefined => {
-      const candidates = pool.filter(
-        (i) => !exclude.has(i.id) && i.category === cat && (i.season === day.pack || i.season === "Year-round"),
-      );
-      if (candidates.length === 0) return undefined;
-      return candidates[(dayIdx + offset) % candidates.length];
-    };
-    const buildSlot = (d: { date: string; pack: Season; precip: number }, idx: number, slot: DaySlot, dayUsed: Set<string>) => {
+    // Same rules, ratings and feedback as the Looks page, so suggestions follow its pairing rules.
+    const lookOptions = currentLookOptions(items);
+    const usedAcrossDays = new Map<string, number>();
+    const buildSlot = (d: { date: string; forecast?: WeatherDay }, slot: DaySlot, dayUsed: Set<string>) => {
       const source = slot === "night" ? folder.nightAssignments : folder.dayAssignments;
       const assignedIds = source?.[d.date] ?? [];
       const assigned = assignedIds.map((id) => items.find((i) => i.id === id)).filter((x): x is Item => !!x);
-      const have = new Set(assigned.map((a) => a.category));
-      const exclude = new Set<string>([...assigned.map((a) => a.id), ...dayUsed]);
-      const offset = slot === "night" ? 1 : 0;
-      const slotFor = (cat: Item["category"]) =>
-        assigned.find((a) => a.category === cat) ??
-        (have.has(cat) ? undefined : pickFor(d, cat, idx, exclude, offset));
+      const firstOf = (...categories: Item["category"][]) => assigned.find((a) => categories.includes(a.category));
+      const pinnedLook = {
+        outer: firstOf("Outerwear"),
+        top: firstOf("Tops", "Sweaters", "Dresses"),
+        bottom: firstOf("Bottoms"),
+        shoes: firstOf("Shoes"),
+        accessory: firstOf("Accessories"),
+      };
+      const forecast = d.forecast;
+      // Without a forecast only the pinned pieces show; with one, the gaps are filled by the engine.
+      const look = forecast
+        ? completeLook(pinnedLook, pool, {
+            ...lookOptions,
+            pack: forecast.pack,
+            part: slot === "night" ? "evening" : "day",
+            exclude: dayUsed,
+            reuse: usedAcrossDays,
+            wantOuter: forecast.pack === "Cold" || forecast.precip >= 2,
+          })
+        : pinnedLook;
+      for (const piece of [look.outer, look.top, look.bottom, look.shoes, look.accessory]) {
+        if (piece) usedAcrossDays.set(piece.id, (usedAcrossDays.get(piece.id) ?? 0) + 1);
+      }
       return {
+        pinned: assigned,
         pinnedCount: assigned.length,
-        top: slotFor("Tops"),
-        bottom: slotFor("Bottoms"),
-        shoes: slotFor("Shoes"),
-        outer:
-          assigned.find((a) => a.category === "Outerwear") ??
-          (d.pack === "Cold" || d.precip >= 2 || slot === "night"
-            ? pickFor(d, "Outerwear", idx, exclude, offset)
-            : undefined),
-        accessory: slotFor("Accessories"),
+        top: look.top,
+        bottom: look.bottom,
+        shoes: look.shoes,
+        outer: look.outer,
+        accessory: look.accessory,
       };
     };
-    return weather.days.map((d, idx) => {
-      const day = buildSlot(d, idx, "day", new Set());
+    return plannedDays.map((d, idx) => {
+      const day = buildSlot(d, "day", new Set());
       const dayUsed = new Set([day.top, day.bottom, day.shoes, day.outer, day.accessory].filter(Boolean).map((i) => (i as Item).id));
-      const night = buildSlot(d, idx, "night", dayUsed);
+      const night = buildSlot(d, "night", dayUsed);
       return { day: d, dayLook: day, nightLook: night };
     });
-  }, [weather, folder, inFolder, recommended, items]);
+  }, [plannedDays, folder, inFolder, recommended, items]);
 
   const packingList = useMemo(() => {
     const seen = new Set<string>();
@@ -208,11 +232,11 @@ function FolderDetail() {
             <button
               type="button"
               onClick={async () => {
-                const url = `${window.location.origin}/share/folder/${folder.id}`;
+                const url = `${SITE_URL}/share/folder/${folder.id}`;
                 const shareData = { title: `${folder.name} — Clem`, text: `Peek at what I'm packing for ${folder.name}`, url };
                 try {
                   if (navigator.share) await navigator.share(shareData);
-                  else { await navigator.clipboard.writeText(url); alert("Link copied to clipboard"); }
+                  else { await navigator.clipboard.writeText(url); toast("Link copied to clipboard"); }
                 } catch { /* user cancelled */ }
               }}
               className="size-10 rounded-full border border-border grid place-items-center text-muted-foreground active:scale-95 transition"
@@ -312,95 +336,19 @@ function FolderDetail() {
           )}
         </div>
 
-        {/* Day Plan — shows whenever dates are saved, no weather needed */}
-        {tripDaysArray.length > 0 && (
+        {/* One planner for the whole trip: pin items by day, with the forecast and suggestions when known */}
+        {dayByDay.length > 0 && (
           <div className="mb-8 animate-rise">
             <div className="flex items-center gap-2 mb-3">
               <CalendarDays className="size-3.5 text-mint" />
-              <p className="text-[10px] uppercase tracking-[0.22em] text-mint">Day plan</p>
-            </div>
-            <div className="space-y-3">
-              {tripDaysArray.map((date) => {
-                const dateObj = new Date(date + "T00:00:00");
-                const label = dateObj.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
-                const assignedIds = folder.dayAssignments?.[date] ?? [];
-                const dayItemsList = items.filter((i) => assignedIds.includes(i.id));
-                const isPickingThis = pickingDay === date;
-                return (
-                  <div key={date} className="rounded-2xl border border-border bg-card/40 p-4">
-                    <div className="flex items-center justify-between mb-3">
-                      <p className="font-serif text-base leading-none tracking-[0.02em]">{label}</p>
-                      <button
-                        type="button"
-                        onClick={() => setPickingDay(isPickingThis ? null : date)}
-                        className="text-[9px] uppercase tracking-wider text-muted-foreground flex items-center gap-0.5 active:opacity-60 transition"
-                      >
-                        {isPickingThis ? "Done" : <><Plus className="size-2.5" /> Add</>}
-                      </button>
-                    </div>
-                    {dayItemsList.length === 0 && !isPickingThis ? (
-                      <p className="text-xs text-muted-foreground italic">Tap Add to assign items for this day.</p>
-                    ) : (
-                      <div className="flex gap-3 overflow-x-auto no-scrollbar -mx-1 px-1">
-                        {dayItemsList.map((item) => (
-                          <div key={item.id} className="shrink-0 w-24">
-                            <div className="relative aspect-[3/4] rounded-xl overflow-hidden bg-background border border-border">
-                              <img src={item.image} alt={item.name} loading="lazy" className="w-full h-full object-contain p-1.5" />
-                              <button
-                                type="button"
-                                onClick={() => closet.toggleItemOnDay(folder.id, date, item.id)}
-                                className="absolute top-1 right-1 size-5 rounded-full bg-foreground text-background grid place-items-center active:scale-90 transition"
-                                aria-label={`Remove ${item.name} from ${label}`}
-                              >
-                                <Check className="size-3" strokeWidth={2.5} />
-                              </button>
-                            </div>
-                            <p className="text-[9px] mt-1.5 leading-tight line-clamp-2 text-muted-foreground">{item.name}</p>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    {isPickingThis && (
-                      <div className="mt-3 animate-rise">
-                        <p className="text-[9px] uppercase tracking-[0.18em] text-muted-foreground mb-2">Tap to assign</p>
-                        <div className="grid grid-cols-3 gap-2 max-h-56 overflow-y-auto pr-1">
-                          {items.map((item) => {
-                            const isPinned = assignedIds.includes(item.id);
-                            return (
-                              <button
-                                key={item.id}
-                                type="button"
-                                onClick={() => closet.toggleItemOnDay(folder.id, date, item.id)}
-                                className="relative aspect-[3/4] rounded-xl overflow-hidden bg-background border border-border active:scale-95 transition"
-                              >
-                                <img src={item.image} alt={item.name} loading="lazy" className="w-full h-full object-contain p-1.5" />
-                                {isPinned && (
-                                  <span className="absolute inset-0 bg-foreground/40 grid place-items-center">
-                                    <Check className="size-4 text-background" strokeWidth={2.5} />
-                                  </span>
-                                )}
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Day-by-day outfits */}
-        {weather && dayByDay.length > 0 && (
-          <div className="mb-8 animate-rise">
-            <div className="flex items-center gap-2 mb-3">
-              <CalendarDays className="size-3.5 text-mint" />
-              <p className="text-[10px] uppercase tracking-[0.22em] text-mint">Day by day in {weather.place}</p>
+              <p className="text-[10px] uppercase tracking-[0.22em] text-mint">
+                {weather ? `Day by day in ${weather.place}` : "Day by day"}
+              </p>
             </div>
             <p className="text-xs text-muted-foreground mb-4 max-w-[36ch]">
-              Outfits styled from this folder, tuned to each day's forecast.
+              {weather
+                ? "Pin the pieces you want each day. Clem fills the gaps from this folder, tuned to the forecast."
+                : "Pin the pieces you want each day. Add a destination and check the weather for forecast-based suggestions."}
             </p>
             <div className="space-y-4">
               {dayByDay.map(({ day, dayLook, nightLook }, idx) => {
@@ -408,11 +356,16 @@ function FolderDetail() {
                 const label = date
                   ? date.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })
                   : `Day ${idx + 1}`;
+                const forecast = day.forecast;
                 const totalPinned = dayLook.pinnedCount + nightLook.pinnedCount;
                 const renderRow = (look: typeof dayLook, slot: DaySlot) => {
-                  const all = [look.outer, look.top, look.bottom, look.shoes, look.accessory].filter(Boolean) as Item[];
                   const source = slot === "night" ? folder.nightAssignments : folder.dayAssignments;
                   const pinnedIds = new Set(source?.[day.date] ?? []);
+                  // Everything pinned (any category), then suggestions that fill the gaps.
+                  const suggested = [look.outer, look.top, look.bottom, look.shoes, look.accessory].filter(
+                    (p): p is Item => Boolean(p) && !pinnedIds.has((p as Item).id),
+                  );
+                  const all = [...look.pinned, ...suggested];
                   const Icon = slot === "night" ? Moon : Sun;
                   const labelText = slot === "night" ? "Evening" : "Daytime";
                   const isPickingThis = pickingFor?.date === day.date && pickingFor?.slot === slot;
@@ -496,13 +449,16 @@ function FolderDetail() {
                       <div>
                         <p className="font-serif text-lg leading-none tracking-[0.02em]">{label}</p>
                         <p className="text-[11px] text-muted-foreground mt-1">
-                          {day.summary}
-                          {totalPinned > 0 && ` · ${totalPinned} pinned`}
+                          {forecast?.summary ?? (totalPinned === 0 ? "No forecast yet" : "")}
+                          {forecast && totalPinned > 0 && ` · ${totalPinned} pinned`}
+                          {!forecast && totalPinned > 0 && `${totalPinned} pinned`}
                         </p>
                       </div>
-                      <span className="text-[9px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-mint-soft/60 text-mint">
-                        {day.pack}
-                      </span>
+                      {forecast && (
+                        <span className="text-[9px] uppercase tracking-wider px-2 py-0.5 rounded-full bg-mint-soft/60 text-mint">
+                          {forecast.pack}
+                        </span>
+                      )}
                     </div>
                     <div className="space-y-3">
                       {renderRow(dayLook, "day")}
@@ -645,7 +601,7 @@ function FolderDetail() {
                     if (navigator.share) {
                       void navigator.share({ title: `Packing list — ${folder.name}`, text: lines });
                     } else {
-                      void navigator.clipboard.writeText(lines).then(() => alert("Packing list copied!"));
+                      void navigator.clipboard.writeText(lines).then(() => toast("Packing list copied"));
                     }
                   }}
                   className="text-[10px] text-muted-foreground underline underline-offset-2 active:opacity-60 transition"

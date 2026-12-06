@@ -1,13 +1,34 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useRef } from "react";
 import { PageShell } from "@/components/vesti/PageShell";
+import { geminiFetch } from "@/lib/api/ai";
 import { useCloset, closet, type Item, type Category } from "@/lib/vesti/store";
 import { useProfile, type UserProfile } from "@/lib/vesti/profile";
-import { FitModel, FitModelStage } from "@/components/vesti/FitModel";
 import { matchOccasion, type OccasionMatch } from "@/lib/vesti/occasion";
-import { buildOutfits, stylingRationale, type Outfit } from "@/lib/vesti/looks";
-import { pickPairings, type ShopItem } from "@/lib/vesti/suggestions";
-import { searchProducts, type ScrapedItem } from "@/lib/api/wishlist.functions";
+import { buildOutfits, explainLook, proposeLooks, stylingRationale, type Outfit, type LookOptions, lookIsCoherent, lookKeys } from "@/lib/vesti/looks";
+import { currentLookOptions } from "@/lib/vesti/look-context";
+import { lookFeedback } from "@/lib/vesti/look-feedback";
+import { NotForMeSheet } from "@/components/vesti/NotForMeSheet";
+import { TryOnRow, type TryOnEntry } from "@/components/vesti/TryOnRow";
+import { cachedRender, renderLookOnMe, useTryOnConsent, useTryOnPhoto } from "@/lib/vesti/look-tryon";
+import { applyPairings, lookTryKey, tryOnGate, TRYON_MAX_PIECES } from "@/lib/vesti/tryon-core";
+import { hasAiConsent } from "@/lib/vesti/ai-consent";
+import { backfillAttributes } from "@/lib/vesti/attributes-ai";
+import { toast } from "sonner";
+import { packForTempC } from "@/lib/vesti/weather";
+import {
+  buildPersonalizedShopQuery,
+  dynamicShopItem,
+  lookFingerprint,
+  lookPieces,
+  pairingReasons,
+  pickPairings,
+  pickQueryAngle,
+  rotateSeedFromFingerprint,
+  SHOP_CATALOG,
+  type ShopItem,
+} from "@/lib/vesti/suggestions";
+import { searchProducts } from "@/lib/api/wishlist.functions";
 import { heartedLooks, outfitSignature, useHeartedLooks } from "@/lib/vesti/hearted-looks";
 import {
   Carousel,
@@ -67,19 +88,29 @@ async function callGeminiStylist(
   weather?: WeatherData | null,
   profile?: UserProfile | null,
   favorites?: Item[],
+  lookOptions: LookOptions = {},
 ): Promise<{ answer: string; outfits: AiOutfit[] } | null> {
-  const key = import.meta.env.VITE_GEMINI_API_KEY as string | undefined;
-  if (!key) return null;
-  const itemList = items.map((i) => ({
-    id: i.id, name: i.name, brand: i.brand ?? null,
-    color: i.color ?? null, category: i.category, season: i.season,
+  // The engine proposes looks that already follow the pairing rules; the model chooses and explains.
+  const candidates = proposeLooks(items, { ...lookOptions, count: 14 });
+  if (candidates.length === 0) return null;
+  const describe = (item?: Item) =>
+    item ? `${item.color ? `${item.color} ` : ""}${item.name}${item.brand ? ` (${item.brand})` : ""}` : null;
+  const candidateList = candidates.map((o, index) => ({
+    index,
+    occasion: o.title,
+    dressiness: o.formality ?? null,
+    top: describe(o.top),
+    bottom: describe(o.bottom),
+    outer: describe(o.outer),
+    shoes: describe(o.shoes),
+    accessory: describe(o.accessory),
   }));
   const favoritesContext = favorites && favorites.length > 0
-    ? `\nFavorite pieces the user loves (prioritize including these where they fit the occasion naturally):\n${favorites.map((i) => `- ${i.name}${i.brand ? ` by ${i.brand}` : ""} (${i.category}${i.color ? `, ${i.color}` : ""})`).join("\n")}`
+    ? `\nFavorite pieces the user loves (prefer candidates that include these where they fit the occasion naturally):\n${favorites.map((i) => `- ${i.name}${i.brand ? ` by ${i.brand}` : ""} (${i.category}${i.color ? `, ${i.color}` : ""})`).join("\n")}`
     : "";
   const day = dayOfWeekContext();
   const weatherLine = weather
-    ? `\nCurrent local weather: ${weather.tempF}°F (${weather.tempC}°C), ${weather.condition}. Factor this into layering, outerwear, fabrics, and footwear whenever the occasion is today or near-term in a similar climate.`
+    ? `\nCurrent local weather: ${weather.tempF}°F (${weather.tempC}°C), ${weather.condition}. Factor this in when the occasion is today or near-term in a similar climate.`
     : "";
   const prompt = `You are Clem, an elegant personal wardrobe stylist with a quiet luxury aesthetic.
 
@@ -87,226 +118,56 @@ The user is styling for: "${scenario}"
 Target location: "${location}"
 Time of year or date: "${timeOfYear}"
 Today is ${day.dayName} (${day.isWeekend ? "weekend" : "weekday"}). ${day.guidance}
-Infer the expected climate and season for that location at that time. Choose seasonally appropriate fabrics, layering, outerwear, and footwear.${weatherLine}${profile ? buildProfileContext(profile) : ""}${favoritesContext}${extraContext ? `\nAdditional context from user: "${extraContext}"` : ""}
+Infer the expected climate and season for that location at that time.${weatherLine}${profile ? buildProfileContext(profile) : ""}${favoritesContext}${extraContext ? `\nAdditional context from user: "${extraContext}"` : ""}
 
-Their closet:
-${JSON.stringify(itemList)}
+Below are looks already assembled from the user's own closet. Each one follows the styling rules (no sporty with dressy, one layer at a time, matching formality). "dressiness" runs from 1 (loungewear) to 5 (formal).
+${JSON.stringify(candidateList)}
 
-Create up to 3 outfit combinations using items from their closet that suit this occasion, weather, and day-of-week tone.
+Choose up to 3 of these looks that best suit the occasion, the climate and the person. Prefer variety between the three. Do not invent pieces or change a look.
 
 Return ONLY valid JSON:
 {
   "answer": "Clem's warm 1-2 sentence response about what you found in their closet for this occasion",
-  "outfits": [
+  "picks": [
     {
+      "index": <the number of a look above>,
       "title": "Evocative look name (2-4 words)",
       "vibe": "One-line aesthetic description",
-      "rationale": "1-2 sentences on why these pieces work together for this occasion, weather, and day of week",
-      "topId": "<item id or null>",
-      "bottomId": "<item id or null>",
-      "outerId": "<item id or null>",
-      "shoesId": "<item id or null>",
-      "accessoryId": "<item id or null>"
+      "rationale": "1-2 sentences on why these pieces work together for this occasion and climate"
     }
   ]
-}
-
-Only use IDs from the closet list. Use null if no suitable item exists for that slot.`;
+}`;
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${key}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.7, maxOutputTokens: 2048, responseMimeType: "application/json" },
-        }),
-      },
-    );
+    const res = await geminiFetch("gemini-3.1-flash-lite", {
+      contents: [{ role: "user", parts: [{ text: prompt }] }],
+      generationConfig: { temperature: 0.7, maxOutputTokens: 2048, responseMimeType: "application/json" },
+    });
     if (!res.ok) return null;
     const json = await res.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
     const raw = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
     const parsed = JSON.parse(raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim()) as {
       answer?: string;
-      outfits?: Array<{
-        title: string; vibe: string; rationale?: string;
-        topId?: string | null; bottomId?: string | null;
-        outerId?: string | null; shoesId?: string | null; accessoryId?: string | null;
-      }>;
+      picks?: Array<{ index?: number; title?: string; vibe?: string; rationale?: string }>;
     };
-    const itemMap = new Map(items.map((i) => [i.id, i]));
-    const outfits: AiOutfit[] = (parsed.outfits ?? [])
-      .map((o) => ({
-        title: o.title, vibe: o.vibe, rationale: o.rationale,
-        top: o.topId ? itemMap.get(o.topId) : undefined,
-        bottom: o.bottomId ? itemMap.get(o.bottomId) : undefined,
-        outer: o.outerId ? itemMap.get(o.outerId) : undefined,
-        shoes: o.shoesId ? itemMap.get(o.shoesId) : undefined,
-        accessory: o.accessoryId ? itemMap.get(o.accessoryId) : undefined,
-      }))
-      .filter((o) => Boolean(o.top ?? o.bottom));
+    const used = new Set<number>();
+    const outfits: AiOutfit[] = [];
+    for (const pick of parsed.picks ?? []) {
+      const base = typeof pick.index === "number" ? candidates[pick.index] : undefined;
+      // Only looks the engine proposed are shown, so an invented or repeated index is dropped.
+      if (!base || used.has(pick.index!) || !lookIsCoherent(base)) continue;
+      used.add(pick.index!);
+      outfits.push({
+        ...base,
+        title: pick.title?.trim() || base.title,
+        vibe: pick.vibe?.trim() || base.vibe,
+        rationale: pick.rationale,
+      });
+      if (outfits.length === 3) break;
+    }
     return { answer: parsed.answer ?? "", outfits };
   } catch {
     return null;
   }
-}
-
-interface ShopRec {
-  name: string;
-  brand: string;
-  category: string;
-  priceRange: string;
-  why: string;
-}
-
-async function callGeminiRecos(profile: UserProfile, items: Item[]): Promise<ShopRec[] | null> {
-  const key = import.meta.env.VITE_GEMINI_API_KEY as string | undefined;
-  if (!key) return null;
-  const categoryCounts = items.reduce<Record<string, number>>((acc, i) => {
-    acc[i.category] = (acc[i.category] ?? 0) + 1;
-    return acc;
-  }, {});
-  const prompt = `You are Clem, a personal wardrobe stylist. Based on this user's style profile and current closet, recommend exactly 3 specific pieces they should add next.
-
-Style profile:
-- Style identity: ${profile.styleIdentities.join(", ") || "not specified"}
-- Preferred colors: ${profile.colors.join(", ") || "not specified"}
-- Budget: ${profile.budget.join(", ") || "not specified"}
-- Occasions they dress for: ${profile.occasions.join(", ") || "not specified"}
-- Brands they love: ${profile.brands.join(", ") || "not specified"}
-- Colors to avoid: ${profile.avoidColors || "none"}
-
-Current closet by category: ${JSON.stringify(categoryCounts)}
-
-Recommend pieces that fill real gaps or elevate what they already own. Stay within their budget. Match their aesthetic and palette.
-
-Return ONLY valid JSON:
-{"recs":[{"name":"specific item name","brand":"real brand name","category":"Tops|Bottoms|Dresses|Shoes|Accessories|Outerwear|Sweaters","priceRange":"$X–$Y","why":"one sentence on why this piece belongs in their wardrobe"}]}`;
-  try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${key}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          generationConfig: { temperature: 0.7, maxOutputTokens: 512, responseMimeType: "application/json" },
-        }),
-      },
-    );
-    if (!res.ok) return null;
-    const json = await res.json() as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-    const raw = json.candidates?.[0]?.content?.parts?.[0]?.text ?? "{}";
-    const parsed = JSON.parse(raw.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "").trim()) as { recs?: ShopRec[] };
-    return parsed.recs ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function shopUrl(brand: string, name: string): string {
-  const q = encodeURIComponent(`${brand} ${name}`);
-  const b = brand.toLowerCase();
-  const netaporter = ["the row", "celine", "loewe", "bottega veneta", "jacquemus", "khaite", "toteme", "max mara", "acne studios", "prada", "gucci", "miu miu", "valentino", "dior", "saint laurent", "givenchy", "isabel marant", "officine générale", "nanushka", "nili lotan", "equipment", "a.p.c."];
-  const ssense = ["ganni", "rag & bone", "theory", "tibi", "ba&sh", "rotate", "sea new york", "sandy liang", "frame", "doên", "faithfull the brand", "réalisation par", "cos", "arket", "by malene birger"];
-  if (netaporter.some((x) => b.includes(x))) return `https://www.net-a-porter.com/en-us/shop/search?q=${q}`;
-  if (ssense.some((x) => b.includes(x))) return `https://www.ssense.com/en-us/search?q=${q}`;
-  return `https://www.nordstrom.com/sr?keyword=${q}`;
-}
-
-const PRODUCT_COLORS = [
-  "white", "cream", "ivory", "black", "charcoal", "grey", "gray", "beige",
-  "tan", "camel", "brown", "chocolate", "navy", "blue", "cobalt", "indigo",
-  "green", "sage", "olive", "red", "burgundy", "pink", "rose", "purple",
-  "lavender", "yellow", "gold", "orange", "rust", "silver",
-];
-
-function hasStyleProfile(profile: UserProfile): boolean {
-  return (
-    profile.styleIdentities.length > 0 ||
-    profile.colors.length > 0 ||
-    profile.brands.length > 0 ||
-    profile.budget.length > 0 ||
-    profile.occasions.length > 0
-  );
-}
-
-function buildPersonalizedShopQuery(profile: UserProfile, items: Item[]): string | null {
-  if (!hasStyleProfile(profile)) return null;
-
-  const categories: Category[] = ["Shoes", "Accessories", "Outerwear", "Tops", "Bottoms"];
-  const gaps = categories
-    .map((category) => ({
-      category,
-      count: items.filter((item) => item.category === category).length,
-    }))
-    .sort((a, b) => a.count - b.count)
-    .slice(0, 2)
-    .map(({ category }) => category.toLowerCase());
-
-  // Keep the query short and shoppable so grounded search returns real product pages.
-  return [
-    profile.styleIdentities.slice(0, 2).join(" ") || "modern wardrobe",
-    profile.colors.slice(0, 3).join(" "),
-    profile.brands.slice(0, 3).join(" "),
-    gaps.length ? gaps.join(" and ") : "shoes and accessories",
-    profile.budget[0] ? `${profile.budget[0]} budget` : "",
-    profile.occasions[0] ? `for ${profile.occasions[0]}` : "",
-    profile.avoidColors ? `avoid ${profile.avoidColors}` : "",
-    "buy online",
-  ].filter(Boolean).join(" ");
-}
-
-function inferProductCategory(product: ScrapedItem): Category {
-  const value = `${product.title} ${product.description ?? ""}`.toLowerCase();
-  if (/boot|sneaker|heel|shoe|loafer|sandal|mule|flat|pump/.test(value)) return "Shoes";
-  if (/coat|trench|jacket|blazer|parka|outerwear/.test(value)) return "Outerwear";
-  if (/pant|trouser|jean|skirt|short|legging/.test(value)) return "Bottoms";
-  if (/bag|necklace|earring|belt|scarf|hat|jewel|ring|sunglass/.test(value)) return "Accessories";
-  if (/sweater|cardigan|pullover|knit/.test(value)) return "Sweaters";
-  return "Tops";
-}
-
-function dynamicShopItem(
-  product: ScrapedItem,
-  index: number,
-  profileColors: string[] = [],
-): ShopItem | null {
-  if (!product.image || !product.url.startsWith("http")) return null;
-  const value = `${product.title} ${product.description ?? ""}`.toLowerCase();
-  const fromCopy = PRODUCT_COLORS.filter((color) => value.includes(color));
-  // Seed with the wearer's preferred colors so ranking can stay profile-aware
-  // even when the product listing omits color words.
-  const palette = Array.from(
-    new Set([
-      ...fromCopy,
-      ...profileColors.map((c) => c.toLowerCase()).filter((c) => PRODUCT_COLORS.includes(c) || c.length > 2),
-    ]),
-  );
-  const season = /wool|cashmere|puffer|coat|boot|winter|cold/.test(value)
-    ? "Cold"
-    : /linen|sandal|straw|summer|warm weather/.test(value)
-      ? "Warm"
-      : "Year-round";
-  let retailer = "Retailer";
-  try {
-    retailer = new URL(product.url).hostname.replace(/^www\./, "");
-  } catch {
-    // Keep generic retailer label for malformed metadata.
-  }
-  return {
-    id: `personalized-${index}-${product.url}`,
-    name: product.title,
-    brand: product.brand ?? retailer,
-    retailer,
-    category: inferProductCategory(product),
-    price: product.price || "View price",
-    url: product.url,
-    image: product.image,
-    palette,
-    season,
-  };
 }
 
 const EXAMPLE_PROMPTS = [
@@ -381,6 +242,25 @@ export const Route = createFileRoute("/outfits")({
   component: OutfitsPage,
 });
 
+/** The look's pieces by slot, as the try-on rules read them. */
+function slotsOf(o: Outfit) {
+  return { outer: o.outer, top: o.top, bottom: o.bottom, shoes: o.shoes, accessory: o.accessory };
+}
+
+/** A suggested pairing described the way a closet piece is, for the try-on render. */
+function shopPieceAsItem(s: ShopItem): Item {
+  return {
+    id: s.id,
+    name: s.name,
+    brand: s.brand,
+    color: s.palette[0],
+    category: s.category,
+    season: s.season,
+    image: s.image,
+    createdAt: 0,
+  } as Item;
+}
+
 function ClothingLookGrid({
   o,
   onSlotClick,
@@ -397,15 +277,13 @@ function ClothingLookGrid({
   ].filter((entry): entry is [Slot, Item] => Boolean(entry[1]));
 
   return (
-    <div className="grid w-full aspect-[4/5] grid-cols-2 gap-px rounded-2xl bg-border/40 overflow-hidden border border-border/30">
-      {pieces.map(([slot, item], index) => (
+    <div className="grid w-full grid-cols-1 gap-px rounded-2xl bg-border/40 overflow-hidden border border-border/30">
+      {pieces.map(([slot, item]) => (
         <button
           key={`${slot}-${item.id}`}
           type="button"
           onClick={() => onSlotClick?.(slot)}
-          className={`min-h-0 bg-white p-3 overflow-hidden transition hover:bg-card active:scale-[0.99] ${
-            pieces.length % 2 === 1 && index === 0 ? "col-span-2" : ""
-          }`}
+          className="h-40 min-h-0 bg-white p-3 overflow-hidden transition hover:bg-card active:scale-[0.99]"
           aria-label={`Swap ${item.name}`}
         >
           <img
@@ -428,19 +306,66 @@ function OutfitsPage() {
   const { looks: likedLooks } = useHeartedLooks();
   const items = useMemo(() => allItems.filter((i) => (i.status ?? "active") === "active"), [allItems]);
   const [seed, setSeed] = useState(0);
+  // Taste and behaviour signals are read when looks are (re)built, not on every heart tap,
+  // so hearting a look never reshuffles the ones on screen.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const lookOptions = useMemo(() => currentLookOptions(items), [items, profile, seed]);
+
+  // Once the user has agreed to AI features, describe any pieces that only have a word-rule guess.
+  useEffect(() => {
+    if (hasAiConsent()) void backfillAttributes(items);
+  }, [items]);
   const [carouselApi, setCarouselApi] = useState<CarouselApi>();
   const [activeSlide, setActiveSlide] = useState(0);
   const [slideCount, setSlideCount] = useState(0);
   const [savePick, setSavePick] = useState<{ pieces: Item[]; title: string } | null>(null);
+  // The look whose "Not for me" reasons are being asked for.
+  const [rejecting, setRejecting] = useState<Outfit | null>(null);
+  // "See it on me" renders, keyed by the look's fingerprint.
+  const [tryOns, setTryOns] = useState<Record<string, TryOnEntry>>({});
+  // Suggested pairings the user added to a look, to be drawn on them with the rest of it.
+  const [extrasByLook, setExtrasByLook] = useState<Record<string, ShopItem[]>>({});
+  const tryOnPhoto = useTryOnPhoto();
+  const tryOnConsented = useTryOnConsent();
+  const tryOnState = tryOnGate({ hasPhoto: !!tryOnPhoto, consented: tryOnConsented });
+
+  const toggleExtra = (fp: string, item: ShopItem) =>
+    setExtrasByLook((prev) => {
+      const current = prev[fp] ?? [];
+      const has = current.some((x) => x.id === item.id);
+      return { ...prev, [fp]: has ? current.filter((x) => x.id !== item.id) : [...current, item] };
+    });
+
+  const runTryOn = async (fp: string, look: Outfit, extras: ShopItem[]) => {
+    if (!tryOnPhoto) return;
+    const key = lookTryKey(fp, extras.map((e) => e.id));
+    // A suggestion for a filled slot takes that piece's place; an accessory is simply added.
+    const all = applyPairings(slotsOf(look), extras.map(shopPieceAsItem)).pieces;
+    if (all.length > TRYON_MAX_PIECES) {
+      setTryOns((s) => ({ ...s, [key]: { status: "error", view: "pieces", error: `A try-on takes up to ${TRYON_MAX_PIECES} pieces. Remove one to add this.` } }));
+      return;
+    }
+    const hit = cachedRender(all.map((p) => p.id), tryOnPhoto);
+    if (hit) {
+      setTryOns((s) => ({ ...s, [key]: { status: "ready", view: "me", url: hit } }));
+      return;
+    }
+    setTryOns((s) => ({ ...s, [key]: { status: "loading", view: "pieces" } }));
+    try {
+      const url = await renderLookOnMe(all, tryOnPhoto);
+      setTryOns((s) => ({ ...s, [key]: { status: "ready", view: "me", url } }));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Couldn't draw this look. Try again.";
+      setTryOns((s) => ({ ...s, [key]: { status: "error", view: "pieces", error: message } }));
+    }
+  };
   const [savedToFolderId, setSavedToFolderId] = useState<string | null>(null);
   const [newFolderName, setNewFolderName] = useState("");
-  const [tryOn, setTryOn] = useState<{ outfit: Outfit; sponsored: { name: string; brand: string; image: string; category: Category } } | null>(null);
   const [overrides, setOverrides] = useState<Record<number, Partial<Record<Slot, Item>>>>({});
   const [picker, setPicker] = useState<{ lookIndex: number; slot: Slot } | null>(null);
-  const [shopRecs, setShopRecs] = useState<ShopRec[] | null>(null);
-  const [recsLoading, setRecsLoading] = useState(false);
-  const [personalizedPairings, setPersonalizedPairings] = useState<ShopItem[]>([]);
-  const [pairingsLoading, setPairingsLoading] = useState(false);
+  const [lookPairingsCache, setLookPairingsCache] = useState<Record<string, ShopItem[]>>({});
+  const [pairingsLoadingKey, setPairingsLoadingKey] = useState<string | null>(null);
+  const pairingsAttemptedRef = useRef(new Set<string>());
   const [aiLoading, setAiLoading] = useState(false);
   const [aiOutfits, setAiOutfits] = useState<AiOutfit[]>([]);
   const [chatHistory, setChatHistory] = useState<Array<{ role: "user" | "clem"; text: string }>>([]);
@@ -453,12 +378,10 @@ function OutfitsPage() {
   const [locationAns, setLocationAns] = useState("");
   const [timeOfYearAns, setTimeOfYearAns] = useState("");
   const [weather, setWeather] = useState<WeatherData | null>(null);
-  const personalizedShopQuery = useMemo(
-    () => buildPersonalizedShopQuery(profile, items),
-    [profile, items],
-  );
+  const pairingDayKey = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const pairingPrefs = useMemo(
     () => ({
+      shopFor: profile.shopFor,
       colors: profile.colors,
       brands: profile.brands,
       styles: profile.styleIdentities,
@@ -466,7 +389,6 @@ function OutfitsPage() {
     }),
     [profile],
   );
-  const hasProfilePairings = hasStyleProfile(profile);
 
   // Fetch weather on mount (quietly no-ops if geolocation is denied)
   useEffect(() => {
@@ -491,47 +413,6 @@ function OutfitsPage() {
   useEffect(() => {
     carouselApi?.scrollTo(0);
   }, [carouselApi, seed, aiOutfits]);
-
-  // Discover live products once per profile/closet shape. Each look then
-  // re-ranks this personalized pool for color, category and season fit.
-  useEffect(() => {
-    if (!personalizedShopQuery) {
-      setPersonalizedPairings([]);
-      setPairingsLoading(false);
-      return;
-    }
-    let alive = true;
-    setPairingsLoading(true);
-    searchProducts({ data: { query: personalizedShopQuery } })
-      .then((products) => {
-        if (!alive) return;
-        const mapped = products
-          .map((product, index) => dynamicShopItem(product, index, profile.colors))
-          .filter((item): item is ShopItem => item !== null);
-        setPersonalizedPairings(mapped);
-      })
-      .catch(() => {
-        if (alive) setPersonalizedPairings([]);
-      })
-      .finally(() => {
-        if (alive) setPairingsLoading(false);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [personalizedShopQuery, profile.colors]);
-
-  // Fetch profile-based shop recs once when items are loaded
-  useEffect(() => {
-    if (items.length === 0) return;
-    const hasProfile = profile.styleIdentities.length > 0 || profile.colors.length > 0 || profile.budget.length > 0;
-    if (!hasProfile) return;
-    setRecsLoading(true);
-    callGeminiRecos(profile, items)
-      .then((recs) => { setShopRecs(recs); setRecsLoading(false); })
-      .catch(() => setRecsLoading(false));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   const submitted = chatStep === 3 ? scenarioAns : "";
 
@@ -570,7 +451,7 @@ function OutfitsPage() {
     setAiLoading(true);
     setAiOutfits([]);
     setOverrides({});
-    callGeminiStylist(scenarioAns, locationAns, v, items, undefined, weather, profile, items.filter((i) => i.favorite))
+    callGeminiStylist(scenarioAns, locationAns, v, items, undefined, weather, profile, items.filter((i) => i.favorite), lookOptions)
       .then((result) => {
         if (result) {
           setChatHistory([{ role: "clem", text: result.answer }]);
@@ -592,7 +473,7 @@ function OutfitsPage() {
       .map((m) => `${m.role === "user" ? "User" : "Clem"}: ${m.text}`)
       .concat(`User: ${t}`)
       .join("\n");
-    callGeminiStylist(scenarioAns, locationAns, timeOfYearAns, items, extraContext, weather, profile, items.filter((i) => i.favorite))
+    callGeminiStylist(scenarioAns, locationAns, timeOfYearAns, items, extraContext, weather, profile, items.filter((i) => i.favorite), lookOptions)
       .then((result) => {
         if (result) {
           setChatHistory((prev) => [...prev, { role: "clem", text: result.answer }]);
@@ -603,7 +484,17 @@ function OutfitsPage() {
       .catch(() => setAiLoading(false));
   };
 
-  const baseOutfits = useMemo(() => buildOutfits(items, seed), [items, seed]);
+  const weatherPack = useMemo(
+    () => (weather ? packForTempC(weather.tempC) : undefined),
+    [weather],
+  );
+  // Looks already shown by earlier reshuffles, so the next one is genuinely new.
+  const shownLooksRef = useRef<Set<string>>(new Set());
+  const avoidRef = useRef<{ seed: number; keys: Set<string> }>({ seed: -1, keys: new Set() });
+  const baseOutfits = useMemo(
+    () => buildOutfits(items, seed, weatherPack, avoidRef.current.seed === seed ? avoidRef.current.keys : undefined, lookOptions),
+    [items, seed, weatherPack, lookOptions],
+  );
   const sourceOutfits = aiOutfits.length > 0 ? aiOutfits : baseOutfits;
   const outfits = useMemo(
     () =>
@@ -614,6 +505,66 @@ function OutfitsPage() {
       }),
     [sourceOutfits, overrides],
   );
+  const activeLook = outfits[activeSlide];
+  const activeLookFp = activeLook ? lookFingerprint(activeLook) : "";
+  const activePairingsKey =
+    activeLookFp && activeLookFp !== "empty" ? `${activeLookFp}:${pairingDayKey}` : "";
+  const activeLookRef = useRef(activeLook);
+  activeLookRef.current = activeLook;
+
+  // Look-scoped live search: fetch when the active carousel look (fingerprint) changes.
+  // Cache by fingerprint + day so remixing the same pieces does not spam the API.
+  useEffect(() => {
+    if (!activePairingsKey || activeLookFp === "empty") return;
+    if (pairingsAttemptedRef.current.has(activePairingsKey)) return;
+
+    let alive = true;
+    const handle = window.setTimeout(() => {
+      const look = activeLookRef.current;
+      if (!look || !alive) return;
+
+      const query = buildPersonalizedShopQuery(look, profile, {
+        occasion: scenarioAns || undefined,
+        angle: pickQueryAngle(activeLookFp, pairingDayKey),
+        pack: weatherPack,
+        taste: lookOptions.taste,
+      });
+      if (!query) return;
+
+      pairingsAttemptedRef.current.add(activePairingsKey);
+      setPairingsLoadingKey(activePairingsKey);
+      searchProducts({ data: { query, temperature: 0.45, imageLimit: 8 } })
+        .then((products) => {
+          if (!alive) return;
+          const mapped = products
+            .map((product, index) => dynamicShopItem(product, index))
+            .filter((item): item is ShopItem => item !== null)
+            .slice(0, 8);
+          setLookPairingsCache((prev) => ({ ...prev, [activePairingsKey]: mapped }));
+        })
+        .catch(() => {
+          // Empty pool → SHOP_CATALOG fallback via pickPairings
+          if (alive) {
+            setLookPairingsCache((prev) => ({ ...prev, [activePairingsKey]: [] }));
+          }
+        })
+        .finally(() => {
+          if (!alive) {
+            // Superseded mid-flight — allow a retry for this key
+            pairingsAttemptedRef.current.delete(activePairingsKey);
+            return;
+          }
+          setPairingsLoadingKey((key) => (key === activePairingsKey ? null : key));
+        });
+    }, 280);
+
+    return () => {
+      alive = false;
+      clearTimeout(handle);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeLookFp, activePairingsKey, pairingDayKey, profile, scenarioAns]);
+
   const chatStyled = aiOutfits.length > 0;
   const dayContext = useMemo(() => dayOfWeekContext(), []);
   const occasion: OccasionMatch | null = useMemo(
@@ -640,10 +591,15 @@ function OutfitsPage() {
         locationAns,
         timeOfYearAns,
         items,
-        "Reshuffle — give me a fresh set of outfits with different pieces if possible.",
+        `Reshuffle — give me a fresh set of outfits with different pieces if possible. Do not repeat these looks: ${
+          outfits
+            .map((o) => [o.outer, o.top, o.bottom, o.shoes, o.accessory].filter(Boolean).map((p) => p!.name).join(" + "))
+            .join("; ")
+        }.`,
         weather,
         profile,
         items.filter((i) => i.favorite),
+        lookOptions,
       )
         .then((result) => {
           if (result?.outfits.length) {
@@ -655,7 +611,21 @@ function OutfitsPage() {
         .catch(() => setAiLoading(false));
       return;
     }
-    setSeed((s) => s + 1);
+    // Remember what is on screen, then ask for looks that haven't been shown yet.
+    const shown = shownLooksRef.current;
+    for (const o of baseOutfits) for (const key of lookKeys(o)) shown.add(key);
+    const nextSeed = seed + 1;
+    let avoid = new Set(shown);
+    const candidates = buildOutfits(items, nextSeed, weatherPack, avoid, currentLookOptions(items));
+    if (!candidates.some((o) => !avoid.has(lookKeys(o)[0]))) {
+      // Every combination has been shown. Start over, but still move off the current looks.
+      toast("That's every look your closet can make right now. Add more pieces for more variety.");
+      shown.clear();
+      avoid = new Set(baseOutfits.flatMap(lookKeys));
+      for (const key of avoid) shown.add(key);
+    }
+    avoidRef.current = { seed: nextSeed, keys: avoid };
+    setSeed(nextSeed);
   };
 
   const saveLookToFolder = (folderId: string) => {
@@ -868,44 +838,6 @@ function OutfitsPage() {
 
 
 
-        {/* Profile-based purchase recommendations */}
-        {(recsLoading || (shopRecs && shopRecs.length > 0)) && (
-          <div className="mb-8">
-            <p className="text-[10px] uppercase tracking-[0.28em] text-mint mb-1">Clem recommends</p>
-            <p className="text-[10px] text-muted-foreground mb-3">
-              {recsLoading ? "Curating for your wardrobe…" : `Picked for your style · ${profile.styleIdentities[0] ?? "your closet"}`}
-            </p>
-            <div className="flex gap-3 overflow-x-auto pb-2 -mx-6 px-6 snap-x snap-mandatory">
-              {recsLoading
-                ? [0, 1, 2].map((i) => (
-                    <div key={i} className="flex-none w-44 h-48 rounded-2xl bg-card border border-border animate-pulse snap-start" />
-                  ))
-                : shopRecs!.map((rec, i) => (
-                    <a
-                      key={i}
-                      href={shopUrl(rec.brand, rec.name)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex-none w-44 snap-start rounded-2xl border border-border bg-card p-4 flex flex-col gap-2 active:scale-95 transition"
-                    >
-                      <span className="text-[9px] uppercase tracking-[0.2em] text-mint">{rec.category}</span>
-                      <div>
-                        <p className="text-xs font-medium text-foreground leading-snug">{rec.name}</p>
-                        <p className="text-[10px] text-muted-foreground mt-0.5">{rec.brand}</p>
-                      </div>
-                      <p className="text-[10px] font-serif italic text-ink/70 leading-snug flex-1">{rec.why}</p>
-                      <div className="flex items-center justify-between mt-auto pt-2 border-t border-border/40">
-                        <span className="text-[10px] text-foreground/70">{rec.priceRange}</span>
-                        <span className="inline-flex items-center gap-0.5 text-[10px] uppercase tracking-[0.18em] text-mint">
-                          Shop <ArrowUpRight className="size-3" strokeWidth={1.5} />
-                        </span>
-                      </div>
-                    </a>
-                  ))}
-            </div>
-          </div>
-        )}
-
         {occasion && chatHistory.length === 0 && !aiLoading && (
           <div className="mb-8 animate-rise border border-mint-soft/60 bg-mint-soft/20 rounded-2xl p-5">
             <p className="text-[10px] uppercase tracking-[0.22em] text-mint mb-2">
@@ -944,6 +876,11 @@ function OutfitsPage() {
           </div>
         ) : (
           <div className="pb-10">
+            {outfits.length < 5 && (
+              <p className="px-8 pb-4 text-xs text-muted-foreground">
+                Add a few more pieces, with colours, to see more looks.
+              </p>
+            )}
             <Carousel
               setApi={setCarouselApi}
               opts={{ align: "start", loop: false }}
@@ -958,17 +895,62 @@ function OutfitsPage() {
               const liked = likedLooks.some(
                 (look) => look.signature === outfitSignature(o),
               );
-              const rationale = "rationale" in o ? (o as AiOutfit).rationale : undefined;
+              // Chat looks carry Clem's own note; the rest are explained from how they were built.
+              const aiRationale = "rationale" in o ? (o as AiOutfit).rationale : undefined;
+              const rationale = aiRationale || explainLook(o, { pack: weatherPack, signals: lookOptions.signals, prefs: lookOptions.prefs });
               return (
                 <CarouselItem
                   key={`${chatStyled ? "chat" : "seed"}-${o.title}-${seed}-${i}`}
                   aria-label={`Look ${i + 1} of ${Math.min(3, outfits.length)}`}
                 >
                 <article className="animate-rise px-0.5">
-                  <ClothingLookGrid
-                    o={o}
-                    onSlotClick={(slot) => setPicker({ lookIndex: i, slot })}
-                  />
+                  {(() => {
+                    const fp = lookFingerprint(o);
+                    const entry = tryOns[lookTryKey(fp, (extrasByLook[fp] ?? []).map((e) => e.id))];
+                    return entry?.view === "me" && entry.url ? (
+                      <img
+                        src={entry.url}
+                        alt={`${o.title}, drawn on you`}
+                        className="w-full rounded-sm bg-cream"
+                      />
+                    ) : (
+                      <ClothingLookGrid
+                        o={o}
+                        onSlotClick={(slot) => setPicker({ lookIndex: i, slot })}
+                      />
+                    );
+                  })()}
+                  {pieces.length > 0 && (() => {
+                    const fpX = lookFingerprint(o);
+                    const extrasX = extrasByLook[fpX] ?? [];
+                    const tk = lookTryKey(fpX, extrasX.map((e) => e.id));
+                    return (
+                      <>
+                        {extrasX.length > 0 && (
+                          <div className="mt-3 text-[10px] italic text-ink/60 space-y-0.5">
+                            {applyPairings(slotsOf(o), extrasX.map(shopPieceAsItem)).changes.map((c) => (
+                              <p key={c.item.id}>
+                                {(() => {
+                                  const replaces = [c.replaced?.name, c.dropped?.name].filter(Boolean);
+                                  return replaces.length
+                                    ? `${c.item.name} in place of ${replaces.join(" and ")}`
+                                    : `Added ${c.item.name}`;
+                                })()}
+                              </p>
+                            ))}
+                          </div>
+                        )}
+                        <TryOnRow
+                          gate={tryOnState}
+                          entry={tryOns[tk]}
+                          onRender={() => void runTryOn(fpX, o, extrasX)}
+                          onView={(view) =>
+                            setTryOns((s) => ({ ...s, [tk]: { ...s[tk], view } }))
+                          }
+                        />
+                      </>
+                    );
+                  })()}
 
                   <div className="mt-2 flex items-center justify-between gap-3">
                     <div className="min-w-0">
@@ -978,11 +960,6 @@ function OutfitsPage() {
                         {remixed ? " · remixed" : ""}
                       </p>
                       <p className="font-serif text-base leading-tight tracking-[0.04em] uppercase truncate">{o.title}</p>
-                      {rationale && (
-                        <p className="text-[10px] font-serif italic text-ink/60 mt-0.5 leading-snug line-clamp-2">
-                          {rationale}
-                        </p>
-                      )}
                     </div>
                     {pieces.length > 0 && (
                       <div className="flex gap-2 shrink-0">
@@ -999,6 +976,15 @@ function OutfitsPage() {
                         >
                           <Heart className={`size-4 ${liked ? "fill-current" : ""}`} strokeWidth={1.5} />
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => setRejecting(o)}
+                          className="size-9 grid place-items-center border border-ink/25 text-ink/70 hover:border-ink hover:text-ink transition active:scale-90"
+                          aria-label="Not for me. Show different looks"
+                          title="Not for me"
+                        >
+                          <X className="size-4" strokeWidth={1.5} />
+                        </button>
                         <button type="button" onClick={() => setSavePick({ pieces, title: o.title })}
                           className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.18em] border border-ink/25 text-ink/70 px-3 py-2 hover:bg-ink hover:text-cream transition active:scale-95">
                           <BookmarkPlus className="size-3" strokeWidth={1.5} /> Save
@@ -1011,30 +997,46 @@ function OutfitsPage() {
                     )}
                   </div>
 
-                  {/* Suggested pairings from retailers */}
+                  {rationale && (
+                    <div className="mt-2 border-l-2 border-mint/60 pl-3">
+                      <p className="text-[9px] uppercase tracking-[0.22em] text-mint">Why it works</p>
+                      <p className="mt-0.5 text-[11px] font-serif italic text-ink/70 leading-snug">{rationale}</p>
+                    </div>
+                  )}
+
+                  {/* Suggested pairings from retailers — ranked for THIS look */}
                   {(() => {
-                    const suggestions = pickPairings(
-                      o,
-                      2,
-                      personalizedPairings.length > 0 ? personalizedPairings : undefined,
-                      hasProfilePairings ? pairingPrefs : undefined,
-                    );
+                    const fp = lookFingerprint(o);
+                    const cacheKey = fp !== "empty" ? `${fp}:${pairingDayKey}` : "";
+                    const livePool = cacheKey ? lookPairingsCache[cacheKey] : undefined;
+                    const catalog =
+                      livePool && livePool.length > 0 ? livePool : SHOP_CATALOG;
+                    // Judged by the same ratings and feedback as the looks themselves.
+                    const fit = { pack: weatherPack, prefs: lookOptions.prefs, taste: lookOptions.taste };
+                    const rotate = fp !== "empty" ? rotateSeedFromFingerprint(fp) : undefined;
+                    let suggestions = pickPairings(o, 2, catalog, pairingPrefs, rotate, fit);
+                    // Live results that break the rules are dropped, so top up from the built-in list.
+                    if (suggestions.length < 2 && catalog !== SHOP_CATALOG) {
+                      const have = new Set(suggestions.map((x) => x.id));
+                      suggestions = [
+                        ...suggestions,
+                        ...pickPairings(o, 2, SHOP_CATALOG, pairingPrefs, rotate, fit).filter((x) => !have.has(x.id)),
+                      ].slice(0, 2);
+                    }
                     if (suggestions.length === 0) return null;
-                    const profileLabel = profile.styleIdentities[0]
-                      ?? profile.brands[0]
-                      ?? profile.colors[0]
-                      ?? "your profile";
+                    const loadingThis =
+                      Boolean(cacheKey) && pairingsLoadingKey === cacheKey;
                     return (
                       <div className="mt-5 pt-4 border-t border-border/60">
                         <div className="flex items-baseline justify-between mb-3">
                           <p className="text-[10px] uppercase tracking-[0.28em] text-sage">
-                            Pairs well · Sponsored
+                            Pairs well
                           </p>
                           <p className="text-[9px] uppercase tracking-[0.2em] text-muted-foreground italic">
-                            {pairingsLoading
+                            {loadingThis
                               ? "Personalizing…"
-                              : hasProfilePairings
-                                ? `For ${profileLabel}`
+                              : lookPieces(o).length > 0
+                                ? "For your look"
                                 : "Hand-picked"}
                           </p>
                         </div>
@@ -1044,7 +1046,7 @@ function OutfitsPage() {
                               <a
                                 href={s.url}
                                 target="_blank"
-                                rel="noopener noreferrer sponsored"
+                                rel="noopener noreferrer"
                                 className="group block"
                               >
                                 <div className="relative aspect-[4/5] bg-card overflow-hidden mb-2 rounded-sm">
@@ -1071,13 +1073,35 @@ function OutfitsPage() {
                                   <ArrowUpRight className="size-3 opacity-60" strokeWidth={1.5} />
                                 </p>
                               </a>
-                              <button
-                                type="button"
-                                onClick={() => setTryOn({ outfit: o, sponsored: { name: s.name, brand: s.brand, image: s.image, category: s.category } })}
-                                className="mt-1.5 w-full text-[10px] uppercase tracking-[0.2em] border border-ink/25 text-ink/80 py-1.5 hover:bg-ink hover:text-cream transition"
-                              >
-                                Try on
-                              </button>
+                              {(() => {
+                                const reasons = pairingReasons(o, s, fit).slice(0, 2);
+                                return reasons.length > 0 ? (
+                                  <p className="mt-1 text-[10px] font-serif italic text-ink/60 leading-snug">
+                                    {reasons.join(" · ")}
+                                  </p>
+                                ) : null;
+                              })()}
+                              {(() => {
+                                const extrasHere = extrasByLook[fp] ?? [];
+                                const added = extrasHere.some((x) => x.id === s.id);
+                                const full =
+                                  !added &&
+                                  applyPairings(slotsOf(o), [...extrasHere, s].map(shopPieceAsItem)).pieces.length >
+                                    TRYON_MAX_PIECES;
+                                return (
+                                  <button
+                                    type="button"
+                                    aria-pressed={added}
+                                    disabled={full}
+                                    onClick={() => toggleExtra(fp, s)}
+                                    className={`mt-1.5 w-full text-[10px] uppercase tracking-[0.2em] border py-1.5 transition disabled:opacity-40 ${
+                                      added ? "border-mauve bg-mauve text-cream" : "border-ink/25 text-ink/80 hover:bg-ink hover:text-cream"
+                                    }`}
+                                  >
+                                    {added ? "Added to look ✓" : full ? "Look is full" : "Add to look"}
+                                  </button>
+                                );
+                              })()}
                             </div>
                           ))}
                         </div>
@@ -1164,6 +1188,19 @@ function OutfitsPage() {
             </button>
           </div>
         </div>
+      )}
+
+      {rejecting && (
+        <NotForMeSheet
+          title={rejecting.title}
+          onCancel={() => setRejecting(null)}
+          onSubmit={(reasons) => {
+            lookFeedback.dislike(rejecting, reasons, weatherPack);
+            toast(reasons.length > 0 ? "Thanks. Clem will remember that." : "Got it. Clem will pair these differently.");
+            setRejecting(null);
+            reshuffle();
+          }}
+        />
       )}
 
       {savePick && (
@@ -1268,62 +1305,7 @@ function OutfitsPage() {
         </div>
       )}
 
-      {/* Try-on sheet for sponsored items */}
-      {tryOn && (
-        <div
-          className="fixed inset-0 z-50 bg-ink/40 backdrop-blur-sm flex items-end justify-center animate-rise"
-          onClick={() => setTryOn(null)}
-        >
-          <div
-            className="w-full max-w-md bg-cream rounded-t-2xl pt-3 pb-[max(env(safe-area-inset-bottom),1.5rem)] px-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="mx-auto mb-4 h-1 w-10 rounded-full bg-ink/15" />
-            <p className="text-[10px] uppercase tracking-[0.22em] text-mauve mb-1">Virtual try-on</p>
-            <h3 className="font-serif text-xl tracking-[0.04em] uppercase text-ink mb-1">
-              {tryOn.sponsored.brand}
-            </h3>
-            <p className="text-xs text-ink/60 mb-4">{tryOn.sponsored.name}</p>
-            <FitModelStage className="py-3">
-              <FitModel
-                className="max-w-[220px]"
-                height={profile.height}
-                weight={profile.weight}
-                shape={profile.bodyShape}
-                skinTone={(profile.skinTone || "light") as never}
-                outfit={(() => {
-                  const cat = tryOn.sponsored.category;
-                  const swap: Partial<Record<Slot, Item>> = {};
-                  const fake = { id: "try-on", name: tryOn.sponsored.name, image: tryOn.sponsored.image } as unknown as Item;
-                  if (cat === "Outerwear") swap.outer = fake;
-                  else if (cat === "Tops" || cat === "Sweaters" || cat === "Dresses") swap.top = fake;
-                  else if (cat === "Bottoms") swap.bottom = fake;
-                  else if (cat === "Shoes") swap.shoes = fake;
-                  else swap.accessory = fake;
-                  return {
-                    outer: tryOn.outfit.outer ?? undefined,
-                    top: tryOn.outfit.top ?? undefined,
-                    bottom: tryOn.outfit.bottom ?? undefined,
-                    shoes: tryOn.outfit.shoes ?? undefined,
-                    accessory: tryOn.outfit.accessory ?? undefined,
-                    ...swap,
-                  };
-                })()}
-              />
-            </FitModelStage>
-            <p className="text-[11px] text-ink/55 text-center mt-3 italic">
-              On your fit model, with the rest of {tryOn.outfit.title}.
-            </p>
-            <button
-              type="button"
-              onClick={() => setTryOn(null)}
-              className="mt-4 w-full text-[10px] uppercase tracking-[0.22em] text-ink/45 py-2"
-            >
-              Close
-            </button>
-          </div>
-        </div>
-      )}
+      {/* Try-on sheet for suggested pieces */}
     </PageShell>
   );
 }

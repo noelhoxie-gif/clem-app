@@ -2,13 +2,12 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 export interface ReminderPrefs {
   inApp: boolean;
-  sms: boolean;
 }
 
 const PREFS_KEY = "vesti.reminders.prefs.v1";
 const FIRED_KEY = "vesti.reminders.fired.v1";
 
-const DEFAULT_PREFS: ReminderPrefs = { inApp: true, sms: true };
+const DEFAULT_PREFS: ReminderPrefs = { inApp: true };
 
 function loadPrefs(): ReminderPrefs {
   if (typeof window === "undefined") return DEFAULT_PREFS;

@@ -12,14 +12,17 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as WishlistRouteImport } from './routes/wishlist'
 import { Route as TutorialRouteImport } from './routes/tutorial'
 import { Route as TrendsRouteImport } from './routes/trends'
+import { Route as ShellRouteImport } from './routes/shell'
 import { Route as SaveRouteImport } from './routes/save'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as ProfileRouteImport } from './routes/profile'
+import { Route as PrivacyRouteImport } from './routes/privacy'
 import { Route as OutfitsRouteImport } from './routes/outfits'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as MorningRouteImport } from './routes/morning'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as LentRouteImport } from './routes/lent'
+import { Route as ItineraryRouteImport } from './routes/itinerary'
 import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as BeforeYouBuyRouteImport } from './routes/before-you-buy'
 import { Route as AddRouteImport } from './routes/add'
@@ -47,6 +50,11 @@ const TrendsRoute = TrendsRouteImport.update({
   path: '/trends',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ShellRoute = ShellRouteImport.update({
+  id: '/shell',
+  path: '/shell',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SaveRoute = SaveRouteImport.update({
   id: '/save',
   path: '/save',
@@ -60,6 +68,11 @@ const ResetPasswordRoute = ResetPasswordRouteImport.update({
 const ProfileRoute = ProfileRouteImport.update({
   id: '/profile',
   path: '/profile',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PrivacyRoute = PrivacyRouteImport.update({
+  id: '/privacy',
+  path: '/privacy',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OutfitsRoute = OutfitsRouteImport.update({
@@ -85,6 +98,11 @@ const LoginRoute = LoginRouteImport.update({
 const LentRoute = LentRouteImport.update({
   id: '/lent',
   path: '/lent',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ItineraryRoute = ItineraryRouteImport.update({
+  id: '/itinerary',
+  path: '/itinerary',
   getParentRoute: () => rootRouteImport,
 } as any)
 const InboxRoute = InboxRouteImport.update({
@@ -148,14 +166,17 @@ export interface FileRoutesByFullPath {
   '/add': typeof AddRoute
   '/before-you-buy': typeof BeforeYouBuyRoute
   '/inbox': typeof InboxRoute
+  '/itinerary': typeof ItineraryRoute
   '/lent': typeof LentRoute
   '/login': typeof LoginRoute
   '/morning': typeof MorningRoute
   '/onboarding': typeof OnboardingRoute
   '/outfits': typeof OutfitsRoute
+  '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/reset-password': typeof ResetPasswordRoute
   '/save': typeof SaveRoute
+  '/shell': typeof ShellRoute
   '/trends': typeof TrendsRoute
   '/tutorial': typeof TutorialRoute
   '/wishlist': typeof WishlistRoute
@@ -172,14 +193,17 @@ export interface FileRoutesByTo {
   '/add': typeof AddRoute
   '/before-you-buy': typeof BeforeYouBuyRoute
   '/inbox': typeof InboxRoute
+  '/itinerary': typeof ItineraryRoute
   '/lent': typeof LentRoute
   '/login': typeof LoginRoute
   '/morning': typeof MorningRoute
   '/onboarding': typeof OnboardingRoute
   '/outfits': typeof OutfitsRoute
+  '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/reset-password': typeof ResetPasswordRoute
   '/save': typeof SaveRoute
+  '/shell': typeof ShellRoute
   '/trends': typeof TrendsRoute
   '/tutorial': typeof TutorialRoute
   '/wishlist': typeof WishlistRoute
@@ -197,14 +221,17 @@ export interface FileRoutesById {
   '/add': typeof AddRoute
   '/before-you-buy': typeof BeforeYouBuyRoute
   '/inbox': typeof InboxRoute
+  '/itinerary': typeof ItineraryRoute
   '/lent': typeof LentRoute
   '/login': typeof LoginRoute
   '/morning': typeof MorningRoute
   '/onboarding': typeof OnboardingRoute
   '/outfits': typeof OutfitsRoute
+  '/privacy': typeof PrivacyRoute
   '/profile': typeof ProfileRoute
   '/reset-password': typeof ResetPasswordRoute
   '/save': typeof SaveRoute
+  '/shell': typeof ShellRoute
   '/trends': typeof TrendsRoute
   '/tutorial': typeof TutorialRoute
   '/wishlist': typeof WishlistRoute
@@ -223,14 +250,17 @@ export interface FileRouteTypes {
     | '/add'
     | '/before-you-buy'
     | '/inbox'
+    | '/itinerary'
     | '/lent'
     | '/login'
     | '/morning'
     | '/onboarding'
     | '/outfits'
+    | '/privacy'
     | '/profile'
     | '/reset-password'
     | '/save'
+    | '/shell'
     | '/trends'
     | '/tutorial'
     | '/wishlist'
@@ -247,14 +277,17 @@ export interface FileRouteTypes {
     | '/add'
     | '/before-you-buy'
     | '/inbox'
+    | '/itinerary'
     | '/lent'
     | '/login'
     | '/morning'
     | '/onboarding'
     | '/outfits'
+    | '/privacy'
     | '/profile'
     | '/reset-password'
     | '/save'
+    | '/shell'
     | '/trends'
     | '/tutorial'
     | '/wishlist'
@@ -271,14 +304,17 @@ export interface FileRouteTypes {
     | '/add'
     | '/before-you-buy'
     | '/inbox'
+    | '/itinerary'
     | '/lent'
     | '/login'
     | '/morning'
     | '/onboarding'
     | '/outfits'
+    | '/privacy'
     | '/profile'
     | '/reset-password'
     | '/save'
+    | '/shell'
     | '/trends'
     | '/tutorial'
     | '/wishlist'
@@ -296,14 +332,17 @@ export interface RootRouteChildren {
   AddRoute: typeof AddRoute
   BeforeYouBuyRoute: typeof BeforeYouBuyRoute
   InboxRoute: typeof InboxRoute
+  ItineraryRoute: typeof ItineraryRoute
   LentRoute: typeof LentRoute
   LoginRoute: typeof LoginRoute
   MorningRoute: typeof MorningRoute
   OnboardingRoute: typeof OnboardingRoute
   OutfitsRoute: typeof OutfitsRoute
+  PrivacyRoute: typeof PrivacyRoute
   ProfileRoute: typeof ProfileRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SaveRoute: typeof SaveRoute
+  ShellRoute: typeof ShellRoute
   TrendsRoute: typeof TrendsRoute
   TutorialRoute: typeof TutorialRoute
   WishlistRoute: typeof WishlistRoute
@@ -339,6 +378,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof TrendsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/shell': {
+      id: '/shell'
+      path: '/shell'
+      fullPath: '/shell'
+      preLoaderRoute: typeof ShellRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/save': {
       id: '/save'
       path: '/save'
@@ -358,6 +404,13 @@ declare module '@tanstack/react-router' {
       path: '/profile'
       fullPath: '/profile'
       preLoaderRoute: typeof ProfileRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/privacy': {
+      id: '/privacy'
+      path: '/privacy'
+      fullPath: '/privacy'
+      preLoaderRoute: typeof PrivacyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/outfits': {
@@ -393,6 +446,13 @@ declare module '@tanstack/react-router' {
       path: '/lent'
       fullPath: '/lent'
       preLoaderRoute: typeof LentRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/itinerary': {
+      id: '/itinerary'
+      path: '/itinerary'
+      fullPath: '/itinerary'
+      preLoaderRoute: typeof ItineraryRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/inbox': {
@@ -480,14 +540,17 @@ const rootRouteChildren: RootRouteChildren = {
   AddRoute: AddRoute,
   BeforeYouBuyRoute: BeforeYouBuyRoute,
   InboxRoute: InboxRoute,
+  ItineraryRoute: ItineraryRoute,
   LentRoute: LentRoute,
   LoginRoute: LoginRoute,
   MorningRoute: MorningRoute,
   OnboardingRoute: OnboardingRoute,
   OutfitsRoute: OutfitsRoute,
+  PrivacyRoute: PrivacyRoute,
   ProfileRoute: ProfileRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SaveRoute: SaveRoute,
+  ShellRoute: ShellRoute,
   TrendsRoute: TrendsRoute,
   TutorialRoute: TutorialRoute,
   WishlistRoute: WishlistRoute,

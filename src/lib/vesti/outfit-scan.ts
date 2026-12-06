@@ -1,5 +1,7 @@
 import type { Item, Category } from "./store";
 import { itemStatus } from "./store";
+import { geminiFetch } from "@/lib/api/ai";
+import { resolveCategory } from "./categorize";
 
 export interface DetectedGarment {
   category: Category;
@@ -19,10 +21,6 @@ const GEMINI_MODELS = [
   "gemini-2.5-flash",
   "gemini-2.0-flash",
 ];
-
-const VALID_CATEGORIES = new Set<string>([
-  "Tops", "Bottoms", "Dresses", "Sweaters", "Shoes", "Accessories", "Outerwear",
-]);
 
 type RawGarment = {
   category: string;
@@ -81,8 +79,8 @@ function parseGarmentArray(raw: string): RawGarment[] {
   return objects;
 }
 
-async function detectGarments(base64: string, apiKey: string): Promise<DetectedGarment[]> {
-  const body = JSON.stringify({
+async function detectGarments(base64: string): Promise<DetectedGarment[]> {
+  const body = {
     contents: [{
       role: "user",
       parts: [
@@ -105,14 +103,11 @@ Output only the JSON array, nothing else.`,
       maxOutputTokens: 4096,
       responseMimeType: "application/json",
     },
-  });
+  };
 
   let res: Response | null = null;
   for (const model of GEMINI_MODELS) {
-    res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`,
-      { method: "POST", headers: { "Content-Type": "application/json" }, body },
-    );
+    res = await geminiFetch(model, body);
     // Retry on rate limit (429) or server errors (5xx) — try the next model
     if (res.status !== 429 && res.status < 500) break;
     await new Promise((r) => setTimeout(r, 1000));
@@ -144,11 +139,10 @@ Output only the JSON array, nothing else.`,
     );
   }
 
-  // Filter out invalid categories and normalize bounding boxes to 0–1 range
+  // Settle each label onto a real category and normalize boxes to the 0–1 range
   return parsed
-    .filter((g) => VALID_CATEGORIES.has(g.category))
     .map((g) => ({
-      category: g.category as Category,
+      category: resolveCategory(g.category, g.description ?? ""),
       color: g.color,
       description: g.description,
       boundingBox: Array.isArray(g.box_2d) && g.box_2d.length === 4
@@ -217,10 +211,9 @@ async function blobToJpegBase64(blob: Blob): Promise<string> {
 export async function scanOutfitPhoto(
   blob: Blob,
   items: Item[],
-  apiKey: string,
 ): Promise<ScanMatch[]> {
   const base64 = await blobToJpegBase64(blob);
-  const garments = await detectGarments(base64, apiKey);
+  const garments = await detectGarments(base64);
   const activeItems = items.filter((i) => itemStatus(i) === "active");
 
   return garments.map((g) => {

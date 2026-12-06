@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { dbUpsertProfile, fetchUserProfile } from "@/lib/vesti/db";
+import type { ShopFor } from "@/lib/vesti/shop-fit";
 
 const KEY = "clem.profile.v1";
 
@@ -14,6 +15,12 @@ export interface UserProfile {
   brands: string[];
   confidence: string;
   boldness: number; // 1..5
+  /** Whose clothes to suggest when shopping. "" until the user chooses. */
+  shopFor: ShopFor;
+  /** Style dial: 1 solids only, 2 some pattern (automatic), 3 loves pattern. */
+  patternTolerance: number;
+  /** Style dial: -2 very relaxed to +2 very polished. 0 is balanced. */
+  dressLevel: number;
   occasions: string[];
   height: string;
   weight: string;
@@ -39,6 +46,9 @@ export const EMPTY_PROFILE: UserProfile = {
   brands: [],
   confidence: "",
   boldness: 3,
+  shopFor: "",
+  patternTolerance: 2,
+  dressLevel: 0,
   occasions: [],
   height: "",
   weight: "",
@@ -69,6 +79,8 @@ function load(): UserProfile {
 
 let state: UserProfile = typeof window !== "undefined" ? load() : EMPTY_PROFILE;
 const listeners = new Set<() => void>();
+/** Storage is read once per session, not on every component mount. */
+let didHydrate = false;
 
 function persist() {
   if (typeof window === "undefined") return;
@@ -98,6 +110,7 @@ export const profileStore = {
     persist();
   },
   async syncUser(userId: string | null) {
+    didHydrate = true;
     if (!userId) {
       state = load();
       listeners.forEach((l) => l());
@@ -113,11 +126,16 @@ export const profileStore = {
 };
 
 export function useProfile() {
-  const [hydrated, setHydrated] = useState(false);
+  const [hydrated, setHydrated] = useState(didHydrate);
   useEffect(() => {
-    state = load();
+    // Re-reading storage on a later mount would replace newer edits (or a
+    // cloud-synced profile) with a stale snapshot.
+    if (!didHydrate) {
+      didHydrate = true;
+      state = load();
+      listeners.forEach((l) => l());
+    }
     setHydrated(true);
-    listeners.forEach((l) => l());
   }, []);
   const snap = useSyncExternalStore(
     (cb) => profileStore.subscribe(cb),

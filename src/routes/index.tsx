@@ -1,30 +1,83 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState, type ComponentType } from "react";
+import { Capacitor } from "@capacitor/core";
+import { useAuth } from "@/lib/auth-context";
+import { hasPersistedSession } from "@/lib/supabase";
+import { MarketingHome } from "@/components/vesti/MarketingHome";
 import { toast } from "sonner";
 import { PageShell } from "@/components/vesti/PageShell";
 import { useCloset, closet, CATEGORIES, SEASONS, itemStatus, type Category, type Season, type Item, type ItemStatus, type DepartingIntent } from "@/lib/vesti/store";
-import { Archive, ArrowUpDown, Bookmark, Camera, Check, ChevronDown, FolderPlus, Heart, Pencil, Search, Share2, Shirt, SlidersHorizontal, Sparkles, SunMoon, Tag, Trash2, X, Zap } from "lucide-react";
+import { Archive, ArrowUpDown, Bookmark, Camera, Check, ChevronDown, FolderPlus, Heart, LockKeyhole, Pencil, Search, Share2, Shirt, SlidersHorizontal, Sparkles, SunMoon, Tag, Trash2, X, Zap } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { LogWearSheet } from "@/components/vesti/LogWearSheet";
 import { shouldAutoOpenMorning, markMorningSeenToday } from "@/lib/vesti/morning";
-import { getLoanForItem, getLoans, matchesLendingFilter, formatDueDate, type LendingFilter } from "@/lib/vesti/lending";
+import { getLoanForItem, matchesLendingFilter, formatDueDate, type LendingFilter } from "@/lib/vesti/lending";
 import { wearLog } from "@/lib/vesti/wear-log";
 import { OutfitScanSheet } from "@/components/vesti/OutfitScanSheet";
+import { SITE_NAME, SITE_URL } from "@/lib/site";
 
 
 export const Route = createFileRoute("/")({
   head: () => ({
     meta: [
-      { title: "Your Wardrobe — Clem" },
-      { name: "description", content: "Browse and organize your digital wardrobe." },
-      { property: "og:title", content: "Your Wardrobe — Clem" },
-      { property: "og:description", content: "Browse and organize your digital wardrobe." },
+      { title: SITE_NAME },
+      {
+        name: "description",
+        content:
+          "Clem is a digital closet app: organize clothes you own, plan outfits, and optionally import clothing purchases from Gmail with read-only access.",
+      },
+      { property: "og:site_name", content: SITE_NAME },
+      { property: "og:title", content: SITE_NAME },
+      {
+        property: "og:description",
+        content:
+          "Clem is a digital closet app: organize clothes you own, plan outfits, and optionally import clothing purchases from Gmail with read-only access.",
+      },
+      { property: "og:url", content: SITE_URL },
     ],
+    links: [{ rel: "canonical", href: SITE_URL }],
   }),
-  component: ClosetHome,
+  component: HomePage,
 });
+
+function HomePage() {
+  const { user, loading } = useAuth();
+  const [hydrated, setHydrated] = useState(false);
+  useEffect(() => setHydrated(true), []);
+
+  // The native app has no marketing page: "/" is never prerendered there, so it
+  // waits for auth and sends visitors straight to sign-in.
+  if (Capacitor.isNativePlatform()) {
+    if (!hydrated || loading) return <HomeSpinner />;
+    if (!user) return <Navigate to="/login" replace />;
+    return <ClosetHome />;
+  }
+
+  // The prerender and the first client render must agree, so both start on the
+  // marketing page. That puts Clem's name and purpose copy in the initial HTML
+  // response, which Google's OAuth brand-verification crawler reads without
+  // executing JavaScript.
+  if (!hydrated) return <MarketingHome />;
+
+  // Only a visitor with a stored session can end up signed in, so everyone else
+  // keeps the marketing page for the whole auth-resolution window. Google's OAuth
+  // brand-verification crawler executes JavaScript, and a spinner standing in for
+  // the hero would read as both "no purpose copy" and "no matching app name".
+  if (loading && hasPersistedSession()) return <HomeSpinner />;
+
+  if (!user) return <MarketingHome />;
+  return <ClosetHome />;
+}
+
+function HomeSpinner() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-background">
+      <div className="h-6 w-6 animate-spin rounded-full border-2 border-foreground border-t-transparent" />
+    </div>
+  );
+}
 
 function tripDays(start?: string, end?: string): string[] {
   if (!start || !end) return [];
@@ -50,7 +103,8 @@ function ClosetHome() {
   const [logOpen, setLogOpen] = useState(false);
   const [logPrefill, setLogPrefill] = useState<{ itemIds: string[]; date: string } | null>(null);
   const [scanOpen, setScanOpen] = useState(false);
-  const [tab, setTab] = useState<ItemStatus>("active");
+  type ClosetTab = ItemStatus | "favorites";
+  const [tab, setTab] = useState<ClosetTab>("active");
   const [vaultPrompt, setVaultPrompt] = useState<Item | null>(null);
   const [vaultStory, setVaultStory] = useState("");
   const [vaultOccasion, setVaultOccasion] = useState("");
@@ -90,13 +144,18 @@ function ClosetHome() {
   }, [items]);
 
   const tabItems = useMemo(
-    () => items.filter((i) => itemStatus(i) === tab),
+    () => tab === "favorites"
+      ? items.filter((i) => i.favorite)
+      : items.filter((i) => itemStatus(i) === tab),
     [items, tab],
   );
 
   const counts = useMemo(() => {
-    const c = { active: 0, archived: 0, departing: 0, vault: 0 } as Record<ItemStatus, number>;
-    items.forEach((i) => { c[itemStatus(i)] += 1; });
+    const c = { active: 0, archived: 0, departing: 0, vault: 0, favorites: 0 } as Record<ClosetTab, number>;
+    items.forEach((i) => {
+      c[itemStatus(i)] += 1;
+      if (i.favorite) c.favorites += 1;
+    });
     return c;
   }, [items]);
 
@@ -243,42 +302,59 @@ function ClosetHome() {
         </div>
       )}
       {/* Editorial intro */}
-      <section className="px-8 pt-10 pb-2">
+      <section className="px-8 pt-7 pb-2">
         <h2 className="font-serif text-[27px] leading-[1.1] tracking-[0.06em] text-ink uppercase">
           YOUR WARDROBE
         </h2>
-        <p className="text-xs text-mauve mt-4 tracking-wide">
-          {visible.length} of {counts[tab]} {tab === "vault" ? "kept piece" : tab === "archived" ? "archived piece" : tab === "departing" ? "departing piece" : "active piece"}{counts[tab] !== 1 ? "s" : ""}
-          {activeFilters > 0 && " · filtered"}
-        </p>
+        {(tab !== "active" || activeFilters > 0) && (
+          <p className="text-xs text-mauve mt-3 tracking-wide">
+            {visible.length} of {counts[tab]}{" "}
+            {tab === "vault"
+              ? "kept piece"
+              : tab === "archived"
+                ? "archived piece"
+                : tab === "departing"
+                  ? "departing piece"
+                  : tab === "favorites"
+                    ? "favorite"
+                    : "active piece"}
+            {counts[tab] !== 1 ? "s" : ""}
+            {activeFilters > 0 && " · filtered"}
+          </p>
+        )}
         {!isVault && !isDeparting && (
-          <div className="mt-5 flex gap-2 flex-wrap">
-            <button
-              type="button"
-              onClick={() => setScanOpen(true)}
-              className="inline-flex items-center gap-2 text-[10px] uppercase tracking-[0.22em] border border-ink/30 px-4 py-2 hover:bg-ink hover:text-cream transition"
-            >
+          <DropdownMenu>
+            <DropdownMenuTrigger className="mt-4 inline-flex items-center gap-2 text-[10px] uppercase tracking-[0.22em] border border-ink/30 px-4 py-2 hover:bg-ink hover:text-cream transition focus:outline-none">
               <Camera className="size-3" strokeWidth={1.5} />
-              Scan & log outfit
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setLogPrefill(null);
-                setLogOpen(true);
-              }}
-              className="inline-flex items-center gap-2 text-[10px] uppercase tracking-[0.22em] border border-ink/30 px-4 py-2 hover:bg-ink hover:text-cream transition"
-            >
-              <Shirt className="size-3" strokeWidth={1.5} />
-              Pick outfit manually
-            </button>
-          </div>
+              Log outfit
+              <ChevronDown className="size-3" strokeWidth={1.5} />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="min-w-[220px] rounded-none border-ink/20">
+              <DropdownMenuItem
+                onSelect={() => setScanOpen(true)}
+                className="rounded-none text-[11px] uppercase tracking-[0.18em] py-2.5"
+              >
+                <Camera className="size-3.5" strokeWidth={1.5} />
+                Add or upload a photo
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  setLogPrefill(null);
+                  setLogOpen(true);
+                }}
+                className="rounded-none text-[11px] uppercase tracking-[0.18em] py-2.5"
+              >
+                <Shirt className="size-3.5" strokeWidth={1.5} />
+                Pick outfit manually
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         )}
         {isDeparting && counts.departing > 0 && (
           <button
             type="button"
             onClick={async () => {
-              const url = `${window.location.origin}/share/departing`;
+              const url = `${SITE_URL}/share/departing`;
               const shareData = {
                 title: "Departing pieces — Clem",
                 text: "First dibs on what I'm parting with.",
@@ -288,7 +364,7 @@ function ClosetHome() {
                 if (navigator.share) await navigator.share(shareData);
                 else {
                   await navigator.clipboard.writeText(url);
-                  alert("Link copied to clipboard");
+                  toast("Link copied to clipboard");
                 }
               } catch {
                 /* user cancelled */
@@ -304,18 +380,25 @@ function ClosetHome() {
 
       {/* KPI strip */}
       {tab === "active" && (
-        <section className="px-8 pt-6 pb-2">
-          <div className="grid grid-cols-4 gap-2">
+        <section className="px-8 pt-4 pb-2">
+          <div className="grid grid-cols-3 gap-2">
             {[
               { label: "Active", value: counts.active },
+              { label: "Favorites", value: counts.favorites, onClick: () => setTab("favorites") },
               { label: "Categories", value: new Set(items.filter(i => itemStatus(i) === "active").map(i => i.category)).size },
-              { label: "Colors", value: new Set(items.filter(i => itemStatus(i) === "active").map(i => i.color).filter(Boolean)).size },
-              { label: "On loan", value: getLoans().length },
-            ].map(({ label, value }) => (
-              <div key={label} className="border border-taupe/40 rounded-sm px-3 py-3 text-center">
+            ].map(({ label, value, onClick }) => (
+              <button
+                key={label}
+                type="button"
+                onClick={onClick}
+                disabled={!onClick}
+                className={`border border-taupe/40 rounded-sm px-3 py-3 text-center ${
+                  onClick ? "hover:border-ink/40 transition cursor-pointer" : "cursor-default"
+                }`}
+              >
                 <p className="font-serif text-[26px] leading-[1] text-ink tracking-[0.02em]">{value}</p>
                 <p className="text-[8px] uppercase tracking-[0.2em] text-ink/45 mt-1.5 leading-tight">{label}</p>
-              </div>
+              </button>
             ))}
           </div>
         </section>
@@ -324,11 +407,12 @@ function ClosetHome() {
       {/* Status filter — single dropdown pill */}
       <section className="px-8 pt-8">
         {(() => {
-          const TABS = [
-            { id: "active" as const, label: "Active", icon: Sparkles },
-            { id: "archived" as const, label: "Archived", icon: Archive },
-            { id: "departing" as const, label: "Departing", icon: Tag },
-            { id: "vault" as const, label: "Memory Vault", icon: Heart },
+          const TABS: { id: ClosetTab; label: string; icon: typeof Sparkles }[] = [
+            { id: "active", label: "Active", icon: Sparkles },
+            { id: "favorites", label: "Favorites", icon: Heart },
+            { id: "archived", label: "Archived", icon: Archive },
+            { id: "departing", label: "Departing", icon: Tag },
+            { id: "vault", label: "Memory Vault", icon: LockKeyhole },
           ];
           const current = TABS.find((t) => t.id === tab)!;
           const CurrentIcon = current.icon;
@@ -368,7 +452,9 @@ function ClosetHome() {
               ? "Resting pieces — off-season, between sizes, or simply on pause."
               : tab === "departing"
                 ? "On their way out — pieces to sell, give, or donate before they leave the closet."
-                : "The pieces in rotation right now — your daily wardrobe at a glance."}
+                : tab === "favorites"
+                  ? "Pieces you've hearted — the ones you reach for again and again."
+                  : "The pieces in rotation right now — your daily wardrobe at a glance."}
         </p>
       </section>
 
@@ -444,7 +530,7 @@ function ClosetHome() {
           <SheetHeader className="text-left">
             <SheetTitle className="font-serif text-xl tracking-[0.04em] uppercase text-ink">Filters</SheetTitle>
             <SheetDescription className="text-xs text-mauve tracking-wide">
-              Refine your wardrobe by category, season, color, or lending status.
+              Refine your wardrobe by category, season or color.
             </SheetDescription>
           </SheetHeader>
           <div className="mt-6 grid grid-cols-2 gap-x-5 gap-y-5">
@@ -487,20 +573,6 @@ function ClosetHome() {
                   {colors.map((c) => (
                     <SelectItem key={c} value={c}>{c}</SelectItem>
                   ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <p className="text-[10px] uppercase tracking-[0.22em] text-[#6B3A4A] mb-2">Lending</p>
-              <Select value={lend} onValueChange={(v) => setLend(v as LendingFilter)}>
-                <SelectTrigger className="rounded-none border-0 border-b border-ink/30 bg-transparent px-0 h-9 text-[11px] uppercase tracking-[0.18em] text-ink shadow-none focus:ring-0 hover:border-ink transition">
-                  <SelectValue placeholder="All" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All</SelectItem>
-                  <SelectItem value="available">Available to Lend</SelectItem>
-                  <SelectItem value="lent">Currently Lent Out</SelectItem>
-                  <SelectItem value="not-lendable">Not Lendable</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -560,6 +632,11 @@ function ClosetHome() {
               <>
                 <p className="font-serif italic text-2xl mb-2 tracking-[0.02em]">Nothing kept here yet</p>
                 <p className="text-xs tracking-wide">Move a piece to the Memory Vault from its menu.</p>
+              </>
+            ) : tab === "favorites" && counts.favorites === 0 ? (
+              <>
+                <p className="font-serif text-2xl mb-2 tracking-[0.06em] uppercase">No favorites yet</p>
+                <p className="text-xs tracking-wide">Tap the heart on a piece to save it here.</p>
               </>
             ) : tab === "archived" && counts.archived === 0 ? (
               <>
@@ -1054,6 +1131,14 @@ function ClosetHome() {
                 )}
 
                 <div className="mt-6 grid grid-cols-2 gap-2">
+                  <ActionBarButton
+                    icon={Heart}
+                    label={it.favorite ? "Unfavorite" : "Favorite"}
+                    onClick={() => {
+                      closet.toggleFavorite(it.id);
+                      setDetailItem({ ...it, favorite: !it.favorite });
+                    }}
+                  />
                   <ActionBarButton icon={Pencil} label="Edit item" onClick={() => { close(); void navigate({ to: "/item/$itemId", params: { itemId: it.id } }); }} />
                   {status !== "departing" && status !== "active" && <ActionBarButton icon={Heart} label="Edit memory" onClick={editMemory} />}
                   {status !== "vault" && status !== "active" && <ActionBarButton icon={Tag} label="Edit departing" onClick={editDeparting} />}

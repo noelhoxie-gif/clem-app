@@ -1,11 +1,14 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ShoppingBag, Link2, Loader2, ArrowLeft, Check, AlertTriangle, Sparkles,
   Camera, ScanLine, Tag, X,
 } from "lucide-react";
 import { PageShell } from "@/components/vesti/PageShell";
+import { DuplicateItemDialog } from "@/components/vesti/DuplicateItemDialog";
 import { useCloset, closet, itemStatus, type Item, type Category } from "@/lib/vesti/store";
+import { findLikelyDuplicate, type DuplicateMatch } from "@/lib/vesti/duplicates";
+import { inferCategory } from "@/lib/vesti/categorize";
 import { useProfile } from "@/lib/vesti/profile";
 import { scrapeProduct, type ScrapedItem } from "@/lib/api/wishlist.functions";
 
@@ -30,22 +33,6 @@ const COLOR_WORDS = [
   "orange", "rust", "coral", "peach", "espresso", "natural",
 ];
 
-const CATEGORY_HINTS: Record<Category, string[]> = {
-  Tops: ["shirt", "blouse", "tee", "top", "knit", "sweater", "cardigan", "turtleneck", "tank", "polo", "hoodie", "dress", "jumpsuit"],
-  Bottoms: ["pant", "trouser", "jean", "denim", "skirt", "short", "legging", "chino"],
-  Shoes: ["shoe", "boot", "sneaker", "sandal", "heel", "flat", "loafer", "mule", "pump", "slipper"],
-  Outerwear: ["coat", "jacket", "blazer", "trench", "parka", "puffer", "vest", "cardigan"],
-  Accessories: ["bag", "purse", "tote", "clutch", "scarf", "hat", "belt", "sunglass", "earring", "necklace", "bracelet", "ring"],
-};
-
-function detectCategory(text: string): Category {
-  const t = text.toLowerCase();
-  for (const cat of ["Shoes", "Outerwear", "Bottoms", "Accessories", "Tops"] as Category[]) {
-    if (CATEGORY_HINTS[cat].some((w) => t.includes(w))) return cat;
-  }
-  return "Tops";
-}
-
 function detectColor(text: string): string | undefined {
   const t = text.toLowerCase();
   return COLOR_WORDS.find((c) => t.includes(c));
@@ -54,10 +41,12 @@ function detectColor(text: string): string | undefined {
 function pairingCategories(cat: Category): Category[] {
   switch (cat) {
     case "Tops": return ["Bottoms", "Shoes", "Outerwear", "Accessories"];
-    case "Bottoms": return ["Tops", "Shoes", "Outerwear", "Accessories"];
-    case "Shoes": return ["Tops", "Bottoms", "Outerwear", "Accessories"];
-    case "Outerwear": return ["Tops", "Bottoms", "Shoes", "Accessories"];
-    case "Accessories": return ["Tops", "Bottoms", "Shoes", "Outerwear"];
+    case "Sweaters": return ["Bottoms", "Shoes", "Outerwear", "Accessories"];
+    case "Bottoms": return ["Tops", "Sweaters", "Shoes", "Outerwear", "Accessories"];
+    case "Dresses": return ["Shoes", "Outerwear", "Accessories"];
+    case "Shoes": return ["Tops", "Bottoms", "Dresses", "Outerwear", "Accessories"];
+    case "Outerwear": return ["Tops", "Bottoms", "Dresses", "Shoes", "Accessories"];
+    case "Accessories": return ["Tops", "Bottoms", "Dresses", "Shoes", "Outerwear"];
   }
 }
 
@@ -106,7 +95,7 @@ function analyze(scraped: ScrapedItem, items: Item[], profile: ReturnType<typeof
   // (e.g. "looks great with sneakers") and would mis-classify the item.
   const title = scraped.title ?? "";
   const text = `${title} ${scraped.description ?? ""}`;
-  const category = detectCategory(title);
+  const category = inferCategory(title);
   const color = detectColor(text);
 
   const active = items.filter((i) => itemStatus(i) === "active");
@@ -212,6 +201,7 @@ function BeforeYouBuyPage() {
   const [snapBrand, setSnapBrand] = useState("");
   const [snapName, setSnapName] = useState("");
   const [snapColor, setSnapColor] = useState("");
+  const [duplicateMatch, setDuplicateMatch] = useState<DuplicateMatch | null>(null);
 
   const analysis = useMemo(() => (scraped ? analyze(scraped, items, profile) : null), [scraped, items, profile]);
 
@@ -259,7 +249,7 @@ function BeforeYouBuyPage() {
     navigate({ to: "/wishlist" });
   };
 
-  const addToCloset = () => {
+  const commitToCloset = () => {
     if (!analysis) return;
     closet.addItem({
       name: analysis.item.title,
@@ -272,33 +262,50 @@ function BeforeYouBuyPage() {
     navigate({ to: "/" });
   };
 
+  const addToCloset = () => {
+    if (!analysis) return;
+    const color = analysis.item.color
+      ? analysis.item.color[0].toUpperCase() + analysis.item.color.slice(1)
+      : undefined;
+    const match = findLikelyDuplicate(
+      {
+        name: analysis.item.title,
+        brand: analysis.item.brand,
+        color,
+        category: analysis.item.category,
+        image: analysis.item.image,
+      },
+      closet.get().items,
+    );
+    if (match) {
+      setDuplicateMatch(match);
+      return;
+    }
+    commitToCloset();
+  };
+
   return (
     <PageShell title="Before You Buy">
+      <DuplicateItemDialog
+        open={!!duplicateMatch}
+        match={duplicateMatch}
+        onCancel={() => setDuplicateMatch(null)}
+        onAddAnyway={() => {
+          setDuplicateMatch(null);
+          commitToCloset();
+        }}
+        onViewExisting={
+          duplicateMatch
+            ? () => {
+                const id = duplicateMatch.item.id;
+                setDuplicateMatch(null);
+                void navigate({ to: "/item/$itemId", params: { itemId: id } });
+              }
+            : undefined
+        }
+      />
       <section style={{ backgroundColor: CREAM }} className="min-h-[calc(100vh-180px)]">
         <div className="px-6 pt-4 pb-12 max-w-xl mx-auto">
-          <div className="flex gap-2 mb-5 border border-ink/20 rounded-full p-1">
-            <Link
-              to="/wishlist"
-              search={{ mode: "wishlist" }}
-              className="flex-1 rounded-full py-2 text-xs font-medium uppercase tracking-[0.18em] transition text-ink/60 text-center"
-            >
-              Wishlist
-            </Link>
-            <Link
-              to="/wishlist"
-              search={{ mode: "discover" }}
-              className="flex-1 rounded-full py-2 text-xs font-medium uppercase tracking-[0.18em] transition text-ink/60 text-center"
-            >
-              Discover
-            </Link>
-            <button
-              type="button"
-              className="flex-1 rounded-full py-2 text-xs font-medium uppercase tracking-[0.18em] transition bg-ink text-cream"
-            >
-              Before you buy
-            </button>
-          </div>
-
           <div className="mb-5">
             <h2 className="text-xl font-serif tracking-[0.04em] text-ink">Shopping right now?</h2>
             <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed">
@@ -771,10 +778,10 @@ function BarcodeScanner({ onCancel, onUrl, loading }: { onCancel: () => void; on
       {supported === false ? (
         <div className="rounded-3xl bg-white p-5 border" style={{ borderColor: `${MAUVE}33` }}>
           <p className="text-sm font-serif italic mb-1" style={{ color: MAUVE, fontFamily: 'Georgia, serif' }}>
-            Your browser can't scan codes
+            Code scanning isn't available here
           </p>
           <p className="text-xs text-muted-foreground">
-            Try Chrome on Android, or paste the product link from the retailer.
+            Paste the product link from the retailer below, or go back and snap a photo of the piece or its price tag.
           </p>
         </div>
       ) : (

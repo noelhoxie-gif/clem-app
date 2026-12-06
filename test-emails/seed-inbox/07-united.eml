@@ -1,0 +1,18 @@
+From: United Airlines <united@email.united.com>
+To: testclem510@gmail.com
+Subject: Your United Airlines itinerary — EWR → SFO
+Date: Mon, 27 Jul 2026 16:20:34 GMT
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="clem_boundary_001"
+
+--clem_boundary_001
+Content-Type: text/plain; charset="UTF-8"
+
+Confirmation UA8821 · EWR → SFO
+
+--clem_boundary_001
+Content-Type: text/html; charset="UTF-8"
+
+<!DOCTYPE html><html><body><p>Confirmation UA8821 · EWR → SFO</p></body></html>
+
+--clem_boundary_001--

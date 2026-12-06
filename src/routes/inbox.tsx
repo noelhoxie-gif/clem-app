@@ -1,15 +1,18 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
+import { isGmailEnabled } from "@/lib/native";
 import { useState, useEffect, useRef } from "react";
 import { PageShell } from "@/components/vesti/PageShell";
 import { ImageWorkingOverlay } from "@/components/vesti/ImageWorkingOverlay";
 import { StudioJobStrip } from "@/components/vesti/StudioJobStrip";
+import { DuplicateItemDialog } from "@/components/vesti/DuplicateItemDialog";
 import { useReceipts, receipts, type DetectedReceipt } from "@/lib/vesti/receipts";
 import { CATEGORIES, SEASONS, type Category, type Season, closet } from "@/lib/vesti/store";
+import { findLikelyDuplicate, type DuplicateMatch } from "@/lib/vesti/duplicates";
 import { Check, X, Mail, RefreshCw, Sparkles, ArrowLeft, CalendarClock, BellRing, Camera, Pencil, Zap } from "lucide-react";
-import { connectGmail, fetchReceiptEmails, fetchEmailProductImage, getStoredToken, clearToken, type FetchProgress } from "@/lib/vesti/gmail-sync";
+import { connectGmail, disconnectGmail, fetchReceiptEmails, fetchEmailProductImage, getStoredToken, isGmailAuthCancelled, type FetchProgress } from "@/lib/vesti/gmail-sync";
+import { GoogleSignInButton } from "@/components/vesti/GoogleSignInButton";
 import { parseReceiptEmails, type ParsedReceipt, type GroqProgress } from "@/lib/api/gmail.functions";
 import { useStudioQueue } from "@/lib/vesti/use-studio-queue";
-import { addCredits } from "@/lib/vesti/credits";
 import shopBag from "@/assets/shop-bag-camel.jpg";
 
 const RETURN_WINDOW_DAYS = 14;
@@ -103,6 +106,7 @@ function ReviewReceiptSheet({ receipt, onClose }: { receipt: DetectedReceipt; on
   const [loadingImg, setLoadingImg] = useState(false);
   const [studioError, setStudioError] = useState<string | null>(null);
   const [studioStyle, setStudioStyle] = useState<"studio" | "editorial" | "luxe" | "casual">("studio");
+  const [duplicateMatch, setDuplicateMatch] = useState<DuplicateMatch | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const {
     jobs: studioJobs,
@@ -149,7 +153,7 @@ function ReviewReceiptSheet({ receipt, onClose }: { receipt: DetectedReceipt; on
     }
   };
 
-  const onAdd = () => {
+  const commitAdd = () => {
     closet.addItem({
       name: name.trim(),
       brand: brand.trim() || undefined,
@@ -162,8 +166,36 @@ function ReviewReceiptSheet({ receipt, onClose }: { receipt: DetectedReceipt; on
     onClose();
   };
 
+  const onAdd = () => {
+    if (!name.trim()) return;
+    const match = findLikelyDuplicate(
+      {
+        name: name.trim(),
+        brand: brand.trim() || undefined,
+        color: color.trim() || undefined,
+        category,
+        image: preview,
+      },
+      closet.get().items,
+    );
+    if (match) {
+      setDuplicateMatch(match);
+      return;
+    }
+    commitAdd();
+  };
+
   return (
     <div className="fixed inset-0 z-50 flex flex-col justify-end animate-rise">
+      <DuplicateItemDialog
+        open={!!duplicateMatch}
+        match={duplicateMatch}
+        onCancel={() => setDuplicateMatch(null)}
+        onAddAnyway={() => {
+          setDuplicateMatch(null);
+          commitAdd();
+        }}
+      />
       <div className="absolute inset-0 bg-foreground/30 backdrop-blur-sm" onClick={onClose} />
       <div className="relative bg-background rounded-t-3xl overflow-hidden shadow-xl border-t border-border max-h-[92dvh] overflow-y-auto">
         {/* Image */}
@@ -235,13 +267,9 @@ function ReviewReceiptSheet({ receipt, onClose }: { receipt: DetectedReceipt; on
         </div>
         {studioError && (
           studioError === "not-enough" ? (
-            <div className="px-6 pt-2 flex items-center gap-2">
-              <p className="text-[10px] text-destructive">Not enough credits.</p>
-              <button type="button" onClick={() => { addCredits(25); setStudioError(null); }}
-                className="text-[10px] text-mint underline underline-offset-2 active:opacity-60">
-                Add 25 free credits
-              </button>
-            </div>
+            <p className="px-6 pt-2 text-[10px] text-destructive">
+              Not enough credits. They renew at the start of next month.
+            </p>
           ) : (
             <p className="px-6 pt-2 text-[10px] text-destructive">{studioError}</p>
           )
@@ -336,6 +364,10 @@ function ReviewReceiptSheet({ receipt, onClose }: { receipt: DetectedReceipt; on
 }
 
 export const Route = createFileRoute("/inbox")({
+  // Gmail receipts are hidden in the native iOS app: send deep links / stale links to the closet.
+  beforeLoad: () => {
+    if (!isGmailEnabled()) throw redirect({ to: "/", replace: true });
+  },
   head: () => ({
     meta: [
       { title: "Inbox — Clem" },
@@ -655,7 +687,8 @@ function InboxPage() {
       setConnectedEmail(stored?.email || "Gmail");
       await runSync(token);
     } catch (e) {
-      setSyncError(e instanceof Error ? e.message : "Connection failed");
+      if (isGmailAuthCancelled(e)) setSyncResult("Gmail sign-in cancelled.");
+      else setSyncError(e instanceof Error ? e.message : "Connection failed");
     } finally {
       setSyncing(false);
       setSyncStatus(null);
@@ -665,9 +698,10 @@ function InboxPage() {
   };
 
   const handleDisconnect = () => {
-    clearToken();
-    setConnectedEmail(null);
-    setSyncResult(null);
+    void disconnectGmail().finally(() => {
+      setConnectedEmail(null);
+      setSyncResult(null);
+    });
   };
 
   const handleSync = async () => {
@@ -680,7 +714,8 @@ function InboxPage() {
       if (stored?.email) setConnectedEmail(stored.email);
       await runSync(token);
     } catch (e) {
-      setSyncError(e instanceof Error ? e.message : "Sync failed");
+      if (isGmailAuthCancelled(e)) setSyncResult("Gmail sign-in cancelled.");
+      else setSyncError(e instanceof Error ? e.message : "Sync failed");
     } finally {
       setSyncing(false);
       setSyncStatus(null);
@@ -786,53 +821,68 @@ function InboxPage() {
         </p>
 
         {!isConnected ? (
-          <button
-            type="button"
-            onClick={handleConnect}
-            disabled={syncing}
-            className="mt-6 w-full flex items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 active:bg-muted/30 transition disabled:opacity-50"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="size-9 grid place-items-center rounded-full bg-mint-soft text-mint">
-                <Mail className="size-4" strokeWidth={1.5} />
-              </div>
-              <div className="min-w-0 text-left">
-                <p className="text-[11px] uppercase tracking-[0.18em] text-foreground">Connect Gmail</p>
-                <p className="text-[10px] text-muted-foreground">
-                  {syncing ? "Scanning your inbox…" : "Scan for clothing receipts"}
-                </p>
-              </div>
-            </div>
-            {syncing ? (
-              <RefreshCw className="size-3.5 animate-spin text-mint shrink-0" strokeWidth={1.5} />
-            ) : (
-              <span className="text-[10px] uppercase tracking-[0.18em] text-mint shrink-0">Connect →</span>
-            )}
-          </button>
+          <div className="mt-6 space-y-4">
+            <GoogleSignInButton
+              onClick={handleConnect}
+              disabled={syncing}
+              label={syncing ? "Connecting…" : "Sign in with Google"}
+            />
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              Read-only Gmail access to find clothing receipts. Email text may be sent to AI providers for parsing.{" "}
+              <Link to="/privacy" className="text-foreground underline underline-offset-2">
+                Privacy Policy
+              </Link>
+            </p>
+          </div>
         ) : (
-          <button
-            type="button"
-            onClick={handleSync}
-            disabled={syncing}
-            className="mt-6 w-full flex items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 active:bg-muted/30 transition disabled:opacity-50"
-          >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="size-9 grid place-items-center rounded-full bg-mint-soft text-mint">
-                <Mail className="size-4" strokeWidth={1.5} />
+          <div className="mt-6 space-y-3">
+            <button
+              type="button"
+              onClick={handleSync}
+              disabled={syncing}
+              className="w-full flex items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3 active:bg-muted/30 transition disabled:opacity-50"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="size-9 grid place-items-center rounded-full bg-mint-soft text-mint">
+                  <Mail className="size-4" strokeWidth={1.5} />
+                </div>
+                <div className="min-w-0 text-left">
+                  <p className="text-[11px] uppercase tracking-[0.18em] text-foreground truncate">{connectedEmail}</p>
+                  <p className="text-[10px] text-muted-foreground">
+                    {syncing ? "Scanning your inbox…" : lastSyncedAt ? `Last synced ${relTime(lastSyncedAt)}` : "Tap to scan for receipts"}
+                  </p>
+                </div>
               </div>
-              <div className="min-w-0 text-left">
-                <p className="text-[11px] uppercase tracking-[0.18em] text-foreground truncate">{connectedEmail}</p>
-                <p className="text-[10px] text-muted-foreground">
-                  {syncing ? "Scanning your inbox…" : lastSyncedAt ? `Last synced ${relTime(lastSyncedAt)}` : "Tap to scan for receipts"}
-                </p>
-              </div>
-            </div>
-            {syncing ? (
-              <RefreshCw className="size-3.5 animate-spin text-mint shrink-0" strokeWidth={1.5} />
-            ) : (
-              <span className="text-[10px] uppercase tracking-[0.18em] text-mint shrink-0">Sync →</span>
-            )}
-          </button>
+              {syncing ? (
+                <RefreshCw className="size-3.5 animate-spin text-mint shrink-0" strokeWidth={1.5} />
+              ) : (
+                <span className="text-[10px] uppercase tracking-[0.18em] text-mint shrink-0">Sync →</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleDisconnect}
+              disabled={syncing}
+              className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground underline underline-offset-4 decoration-muted-foreground/40 hover:text-foreground transition disabled:opacity-50"
+            >
+              Disconnect Gmail
+            </button>
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              Revoke access anytime in Clem or in your{" "}
+              <a
+                href="https://myaccount.google.com/permissions"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-foreground underline underline-offset-2"
+              >
+                Google Account settings
+              </a>
+              .{" "}
+              <Link to="/privacy" className="text-foreground underline underline-offset-2">
+                Privacy Policy
+              </Link>
+            </p>
+          </div>
         )}
         {syncing && syncStatus && (
           <div className="mt-3 px-1 space-y-2.5">

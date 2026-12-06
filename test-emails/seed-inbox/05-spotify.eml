@@ -1,0 +1,18 @@
+From: Spotify <noreply@spotify.com>
+To: testclem510@gmail.com
+Subject: Your Spotify Premium receipt
+Date: Wed, 29 Jul 2026 16:20:34 GMT
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="clem_boundary_001"
+
+--clem_boundary_001
+Content-Type: text/plain; charset="UTF-8"
+
+Premium Individual · $11.99
+
+--clem_boundary_001
+Content-Type: text/html; charset="UTF-8"
+
+<!DOCTYPE html><html><body><p>Premium Individual · $11.99</p></body></html>
+
+--clem_boundary_001--

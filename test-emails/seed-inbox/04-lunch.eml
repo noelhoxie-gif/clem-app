@@ -1,0 +1,18 @@
+From: Alex Rivera <alex.rivera.demo@gmail.com>
+To: testclem510@gmail.com
+Subject: Lunch Friday?
+Date: Sat, 01 Aug 2026 16:20:34 GMT
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="clem_boundary_001"
+
+--clem_boundary_001
+Content-Type: text/plain; charset="UTF-8"
+
+Hey Clem — lunch Friday after 12:30?
+
+--clem_boundary_001
+Content-Type: text/html; charset="UTF-8"
+
+<!DOCTYPE html><html><body><p>Hey Clem — lunch Friday after 12:30?</p></body></html>
+
+--clem_boundary_001--

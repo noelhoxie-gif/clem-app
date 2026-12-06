@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { PageShell } from "@/components/vesti/PageShell";
 import { ImageWorkingOverlay } from "@/components/vesti/ImageWorkingOverlay";
 import { StudioJobStrip } from "@/components/vesti/StudioJobStrip";
@@ -7,7 +7,6 @@ import { useCloset, closet, CATEGORIES, SEASONS, type Category, type Season } fr
 import { useBrandNames } from "@/lib/vesti/brands";
 import { uploadClosetImage, replaceBackground } from "@/lib/vesti/supabase-storage";
 import { useStudioQueue } from "@/lib/vesti/use-studio-queue";
-import { addCredits } from "@/lib/vesti/credits";
 import { ArrowLeft, Camera, Trash2, Wand2, Zap } from "lucide-react";
 
 export const Route = createFileRoute("/item/$itemId")({
@@ -67,6 +66,20 @@ function EditItemPage() {
     setPreview(job.previewUrl);
   });
   const studioProcessing = studioWorking + studioQueued > 0;
+
+  // The record can arrive after the first render (cloud sync), which would
+  // otherwise leave the form showing empty defaults and save those instead.
+  const [loadedId, setLoadedId] = useState(item?.id ?? null);
+  useEffect(() => {
+    if (!item || item.id === loadedId) return;
+    setLoadedId(item.id);
+    setName(item.name);
+    setBrand(item.brand ?? "");
+    setColor(item.color ?? "");
+    setCategory(item.category);
+    setSeason(item.season);
+    setPreview(item.image);
+  }, [item, loadedId]);
 
   if (!item) {
     return (
@@ -225,15 +238,10 @@ function EditItemPage() {
           />
           {(bgError || studioError) && (() => {
             const msg = bgError ?? studioError;
-            const clear = () => { setBgError(null); setStudioError(null); };
             return msg === "not-enough" ? (
-              <div className="flex items-center gap-2">
-                <p className="text-[10px] text-destructive">Not enough credits.</p>
-                <button type="button" onClick={() => { addCredits(25); clear(); }}
-                  className="text-[10px] text-mint underline underline-offset-2 active:opacity-60">
-                  Add 25 free credits
-                </button>
-              </div>
+              <p className="text-[10px] text-destructive">
+                Not enough credits. They renew at the start of next month.
+              </p>
             ) : (
               <p className="text-[10px] text-destructive">{msg}</p>
             );

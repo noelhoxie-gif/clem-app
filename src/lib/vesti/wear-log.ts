@@ -30,6 +30,8 @@ function load(): WearState {
 
 let state: WearState = typeof window !== "undefined" ? load() : seed;
 const listeners = new Set<() => void>();
+/** Storage is read once per session, not on every component mount. */
+let didHydrate = false;
 
 function persist() {
   if (typeof window === "undefined") return;
@@ -67,7 +69,9 @@ export const wearLog = {
   /** Count of times each item has been worn. */
   wearCounts(): Record<string, number> {
     const counts: Record<string, number> = {};
+    const today = todayISO();
     state.entries.forEach((e) => {
+      if (e.date > today) return; // planned for a future day, not worn yet
       e.itemIds.forEach((id) => {
         counts[id] = (counts[id] ?? 0) + 1;
       });
@@ -77,7 +81,9 @@ export const wearLog = {
   /** Last wear date per item (YYYY-MM-DD). */
   lastWornMap(): Record<string, string> {
     const last: Record<string, string> = {};
+    const today = todayISO();
     state.entries.forEach((e) => {
+      if (e.date > today) return; // planned for a future day, not worn yet
       e.itemIds.forEach((id) => {
         if (!last[id] || e.date > last[id]) last[id] = e.date;
       });
@@ -106,9 +112,13 @@ export const wearLog = {
 export function useWearLog() {
   const [, setHydrated] = useState(false);
   useEffect(() => {
-    state = load();
+    // Re-reading storage on a later mount would discard newer entries.
+    if (!didHydrate) {
+      didHydrate = true;
+      state = load();
+      listeners.forEach((l) => l());
+    }
     setHydrated(true);
-    listeners.forEach((l) => l());
   }, []);
   const snap = useSyncExternalStore(
     (cb) => wearLog.subscribe(cb),

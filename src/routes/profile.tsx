@@ -1,30 +1,29 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
+import { Capacitor } from "@capacitor/core";
 import { AppHeader } from "@/components/vesti/AppHeader";
 import { BottomNav } from "@/components/vesti/BottomNav";
 import { WhiteGloveBooking } from "@/components/vesti/WhiteGloveBooking";
-import { LendingSetup } from "@/components/vesti/LendingSetup";
-import { Switch } from "@/components/ui/switch";
+import { StyleDial, TasteSummaryCard } from "@/components/vesti/StyleTuning";
+import { TryOnPhotoCard } from "@/components/vesti/TryOnPhotoCard";
 import { useCloset, itemStatus, type Item } from "@/lib/vesti/store";
-import { getLoans } from "@/lib/vesti/lending";
 import { useProfile, type UserProfile } from "@/lib/vesti/profile";
 import { computeClosetScore } from "@/lib/vesti/closet-score";
-import { reminderPrefs, useReminderPrefs } from "@/lib/vesti/reminders";
 import { useAuth } from "@/lib/auth-context";
+import { setAiConsent, ensureAiConsent, useAiConsent } from "@/lib/vesti/ai-consent";
+import { SITE_URL } from "@/lib/site";
 import {
   Copy,
   Check,
-  Settings,
   LogOut,
   Pencil,
   ChevronDown,
   Sparkles,
   ArrowRight,
-  Key,
   BookOpen,
+  Trash2,
 } from "lucide-react";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
-import { setPhotoroomKey, getStoredPhotoroomKey } from "@/lib/vesti/supabase-storage";
 
 export const Route = createFileRoute("/profile")({
   head: () => ({
@@ -44,12 +43,13 @@ function ProfilePage() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [shareUrl, setShareUrl] = useState("/share/me");
   const [bookingOpen, setBookingOpen] = useState(false);
-  const [lendingOpen, setLendingOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [photoroomInput, setPhotoroomInput] = useState("");
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  // The concierge booking isn't connected to a real booking backend yet, so the
+  // iOS app doesn't offer it.
+  const showWhiteGlove = !Capacitor.isNativePlatform();
 
   useEffect(() => {
-    setShareUrl(`${window.location.origin}/share/me`);
+    setShareUrl(`${SITE_URL}/share/me`);
   }, []);
 
   const copy = async () => {
@@ -84,7 +84,7 @@ function ProfilePage() {
 
         {/* Stat ledger — editorial blocks on cream */}
         <section className="px-8 pb-12">
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-2 gap-2">
             <div className="bg-mint-soft border border-taupe/40 rounded-sm p-4 aspect-square flex flex-col justify-between">
               <p className="text-[9px] uppercase tracking-[0.24em] text-mauve">No. 01</p>
               <div>
@@ -103,26 +103,12 @@ function ProfilePage() {
                 </p>
               </div>
             </div>
-            <Link
-              to="/lent"
-              className="bg-mint-soft border border-taupe/40 rounded-sm p-4 aspect-square flex flex-col justify-between text-left hover:border-mauve/60 transition"
-            >
-              <p className="text-[9px] uppercase tracking-[0.24em] text-mauve">No. 03</p>
-              <div>
-                <p className="font-serif text-[44px] text-ink leading-[0.85] tracking-[0.02em]">{getLoans().length}</p>
-                <p className="text-[9px] uppercase tracking-[0.22em] text-ink/55 mt-2 leading-tight">
-                  Pieces to lend
-                </p>
-              </div>
-            </Link>
           </div>
         </section>
 
         {/* Closet Intelligence Score */}
         <ClosetScoreSection items={items} profile={profile} hydrated={hydrated} />
 
-        {/* Reminders — preferences for lending due-date notifications */}
-        <RemindersSection />
 
 
 
@@ -170,44 +156,13 @@ function ProfilePage() {
           </div>
         </section>
 
-        {/* Lending Closet — a quieter sibling to the Shared Closet */}
-        <section className="px-8 pb-14 animate-rise">
-          <div className="relative bg-mint-soft border border-taupe/50 text-ink rounded-sm p-9 overflow-hidden">
-            <div className="absolute top-0 right-0 w-20 h-20 bg-ink/[0.04]" style={{ clipPath: "polygon(100% 0, 0 0, 100% 100%)" }} />
 
-            <p className="text-[10px] uppercase tracking-[0.32em] text-mauve mb-7">
-              The Lending Closet · By Invitation
-            </p>
-            <h2 className="font-serif italic text-[32px] leading-[1.1] tracking-[0.02em] text-ink mb-5">
-              Some things are meant to be passed around.
-            </h2>
-            <p className="text-sm text-ink/70 mb-8 max-w-[34ch] leading-relaxed font-light">
-              A dress worn once by you, then her, then someone else entirely. Set your price. Set your circle. Keep what's precious for yourself.
-            </p>
-
-            <button
-              type="button"
-              onClick={() => setLendingOpen(true)}
-              className="w-full bg-ink text-cream text-[11px] uppercase tracking-[0.28em] py-4 rounded-sm hover:bg-ink/90 transition inline-flex items-center justify-center gap-2"
-            >
-              Set up lending
-              <ArrowRight className="size-3.5" strokeWidth={1.5} />
-            </button>
-          </div>
-        </section>
 
         {/* Style profile — onboarding answers, expandable */}
         <section className="px-8 pb-14">
           <div className="flex items-baseline justify-between mb-6">
             <p className="text-[10px] uppercase tracking-[0.28em] text-ink/40">Your Style Profile</p>
             <div className="flex items-center gap-4">
-              <Link
-                to="/onboarding"
-                className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.24em] text-mauve hover:text-ink transition"
-              >
-                <Sparkles className="size-3" strokeWidth={1.5} />
-                Update my fit model
-              </Link>
               <Link
                 to="/onboarding"
                 className="inline-flex items-center gap-1.5 text-[10px] uppercase tracking-[0.24em] text-mauve hover:text-ink transition"
@@ -257,7 +212,7 @@ function ProfilePage() {
                   <ProfileRow label="Top size" value={profile.topSize} />
                   <ProfileRow label="Bottom size" value={profile.bottomSize} />
                   <ProfileRow label="Shoe size" value={profile.shoeSize} />
-                  <ProfileRow label="Body shape" value={profile.bodyShape} />
+                  {profile.bodyShape && <ProfileRow label="Body shape" value={profile.bodyShape} />}
                   <ProfileRow label="Colors you love" value={profile.colors.join(", ")} />
                   <ProfileRow label="Colors to avoid" value={profile.avoidColors} />
                   <ProfileRow label="Fashion icons" value={profile.inspiration.join(", ")} />
@@ -270,7 +225,14 @@ function ProfilePage() {
           )}
         </section>
 
+        {/* Style dial and the taste Clem has picked up */}
+        <TryOnPhotoCard />
+
+        <StyleDial />
+        <TasteSummaryCard />
+
         {/* White Glove Service — premium concierge card */}
+        {showWhiteGlove && (
         <section className="px-8 pb-14 animate-rise">
           <div className="relative bg-sand text-ink rounded-sm p-8 overflow-hidden">
             {/* Subtle corner mark */}
@@ -313,24 +275,12 @@ function ProfilePage() {
             </p>
           </div>
         </section>
+        )}
 
         {/* Settings list — minimal */}
         <section className="px-8 pb-16">
           <p className="text-[10px] uppercase tracking-[0.28em] text-ink/40 mb-4">House-keeping</p>
           <ul className="divide-y divide-taupe/30 border-y border-taupe/40">
-            <li>
-              <button
-                type="button"
-                onClick={() => { setPhotoroomInput(getStoredPhotoroomKey()); setSettingsOpen(true); }}
-                className="w-full flex items-center justify-between py-5 text-sm text-ink/85 hover:text-ink transition"
-              >
-                <span className="flex items-center gap-4 font-light">
-                  <Settings className="size-4 text-ink/50" strokeWidth={1} />
-                  Settings
-                </span>
-                <ArrowRight className="size-3.5 text-ink/30" strokeWidth={1.5} />
-              </button>
-            </li>
             <li>
               <Link
                 to="/tutorial"
@@ -345,7 +295,7 @@ function ProfilePage() {
                   <span>
                     <span className="block text-sm">Step-by-step tutorial</span>
                     <span className="mt-0.5 block font-serif text-xs italic text-ink/50">
-                      Replay Clem&apos;s 60-second guide.
+                      Replay how to add pieces and use AI tools.
                     </span>
                   </span>
                 </span>
@@ -356,6 +306,9 @@ function ProfilePage() {
               </Link>
             </li>
             <li>
+              <AiFeaturesRow />
+            </li>
+            <li>
               <button type="button" onClick={() => void signOut()} className="w-full flex items-center justify-between py-5 text-sm text-ink/85 hover:text-ink transition">
                 <span className="flex items-center gap-4 font-light">
                   <LogOut className="size-4 text-ink/50" strokeWidth={1} />
@@ -364,66 +317,27 @@ function ProfilePage() {
                 <ArrowRight className="size-3.5 text-ink/30" strokeWidth={1.5} />
               </button>
             </li>
+            <li>
+              <button
+                type="button"
+                onClick={() => setDeleteOpen(true)}
+                className="w-full flex items-center justify-between py-5 text-sm text-destructive hover:text-destructive/80 transition"
+              >
+                <span className="flex items-center gap-4 font-light">
+                  <Trash2 className="size-4" strokeWidth={1} />
+                  Delete account
+                </span>
+                <ArrowRight className="size-3.5 text-destructive/50" strokeWidth={1.5} />
+              </button>
+            </li>
           </ul>
         </section>
       </main>
 
       <BottomNav />
-      <WhiteGloveBooking open={bookingOpen} onClose={() => setBookingOpen(false)} />
-      <LendingSetup open={lendingOpen} onClose={() => setLendingOpen(false)} />
+      {showWhiteGlove && <WhiteGloveBooking open={bookingOpen} onClose={() => setBookingOpen(false)} />}
+      <DeleteAccountSheet open={deleteOpen} onClose={() => setDeleteOpen(false)} />
 
-      {/* Settings sheet */}
-      <Sheet open={settingsOpen} onOpenChange={(o) => !o && setSettingsOpen(false)}>
-        <SheetContent side="bottom" className="rounded-t-3xl border-border max-h-[80vh] overflow-y-auto">
-          <SheetHeader className="text-left">
-            <p className="text-[10px] uppercase tracking-[0.22em] text-mint">Settings</p>
-            <SheetTitle className="font-serif text-2xl tracking-[0.02em]">API Keys</SheetTitle>
-            <SheetDescription className="text-xs">
-              Keys are saved locally on this device only.
-            </SheetDescription>
-          </SheetHeader>
-
-          <div className="mt-6 space-y-5">
-            <div>
-              <label className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground flex items-center gap-1.5">
-                <Key className="size-3" strokeWidth={1.5} />
-                PhotoRoom API Key
-              </label>
-              <p className="text-[10px] text-muted-foreground/70 mt-1 mb-2">
-                Used for background removal when adding items. Get a key at photoroom.com.
-              </p>
-              <input
-                type="text"
-                value={photoroomInput}
-                onChange={(e) => setPhotoroomInput(e.target.value)}
-                placeholder="sk_pr_..."
-                className="w-full rounded-xl bg-card border border-border px-4 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-mint/30"
-                spellCheck={false}
-                autoComplete="off"
-              />
-            </div>
-
-            <div className="flex gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => { setPhotoroomKey(photoroomInput); setSettingsOpen(false); }}
-                className="flex-1 rounded-full bg-foreground text-background py-3 text-xs uppercase tracking-[0.22em] active:scale-[0.98] transition"
-              >
-                Save
-              </button>
-              {getStoredPhotoroomKey() && (
-                <button
-                  type="button"
-                  onClick={() => { setPhotoroomKey(""); setPhotoroomInput(""); }}
-                  className="px-5 rounded-full border border-border text-xs uppercase tracking-[0.18em] text-muted-foreground active:scale-[0.98] transition"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-          </div>
-        </SheetContent>
-      </Sheet>
     </div>
   );
 }
@@ -528,6 +442,107 @@ function ClosetScoreSection({
   );
 }
 
+const DELETE_CONFIRMATION = "DELETE";
+
+function DeleteAccountSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const { deleteAccount } = useAuth();
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const confirmed = typed.trim() === DELETE_CONFIRMATION;
+
+  const close = () => {
+    if (busy) return;
+    setTyped("");
+    setError(null);
+    onClose();
+  };
+
+  const submit = async () => {
+    if (!confirmed || busy) return;
+    setBusy(true);
+    setError(null);
+    const result = await deleteAccount();
+    // On success the app reloads signed out, so only failures land here.
+    if (result.error) {
+      setError(result.error);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Sheet open={open} onOpenChange={(o) => !o && close()}>
+      <SheetContent side="bottom" className="rounded-t-3xl border-border max-h-[85vh] overflow-y-auto">
+        <SheetHeader className="text-left">
+          <p className="text-[10px] uppercase tracking-[0.22em] text-destructive">Delete account</p>
+          <SheetTitle className="font-serif text-2xl tracking-[0.02em]">Delete your Clem account?</SheetTitle>
+          <SheetDescription className="text-xs">
+            This permanently deletes your account and everything in it. It cannot be undone.
+          </SheetDescription>
+        </SheetHeader>
+
+        <div className="mt-5 border border-destructive/40 bg-destructive/5 p-4 rounded-xl">
+          <p className="text-xs text-ink/80 mb-2">Deleted immediately and for good:</p>
+          <ul className="list-disc pl-5 space-y-1 text-xs text-ink/75">
+            <li>Your closet items and their photos</li>
+            <li>Your folders and wishlist</li>
+            <li>Your style profile</li>
+            <li>Your sign-in (email and password)</li>
+          </ul>
+          <p className="text-xs text-ink/70 mt-3">
+            {Capacitor.isNativePlatform()
+              ? "Clem data saved on this device is cleared."
+              : "Clem data saved on this device is cleared and Gmail is disconnected."}
+          </p>
+        </div>
+
+        <label className="block mt-5 text-[10px] uppercase tracking-[0.18em] text-muted-foreground">
+          Type {DELETE_CONFIRMATION} to confirm
+        </label>
+        <input
+          type="text"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+          disabled={busy}
+          placeholder={DELETE_CONFIRMATION}
+          autoCapitalize="characters"
+          autoComplete="off"
+          spellCheck={false}
+          className="mt-2 w-full rounded-xl bg-card border border-border px-4 py-2.5 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-destructive/30"
+        />
+
+        {error && (
+          <p role="alert" className="mt-4 text-xs text-destructive">
+            {error}
+          </p>
+        )}
+
+        <div className="mt-5 grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={close}
+            disabled={busy}
+            className="rounded-full border border-border py-3 text-xs text-muted-foreground active:scale-95 transition disabled:opacity-40"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={() => void submit()}
+            disabled={!confirmed || busy}
+            className="rounded-full bg-destructive text-destructive-foreground py-3 text-xs active:scale-95 transition disabled:opacity-40 inline-flex items-center justify-center gap-2"
+          >
+            {busy && (
+              <span className="size-3 animate-spin rounded-full border-2 border-destructive-foreground border-t-transparent" />
+            )}
+            {busy ? "Deleting…" : error ? "Try again" : "Delete forever"}
+          </button>
+        </div>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
 function ProfileRow({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex items-start justify-between gap-4 py-4">
@@ -541,63 +556,28 @@ function ProfileRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-function RemindersSection() {
-  const prefs = useReminderPrefs();
+function AiFeaturesRow() {
+  const granted = useAiConsent();
   return (
-    <section className="px-8 pb-14 animate-rise">
-      <div className="border border-taupe/40 rounded-sm p-7 bg-cream">
-        <p className="text-[10px] uppercase tracking-[0.32em] text-mauve mb-5">
-          Reminders
-        </p>
-        <h2 className="font-serif italic text-[26px] leading-[1.15] tracking-[0.02em] text-ink mb-3">
-          How should we remind you?
-        </h2>
-        <p className="text-sm text-ink/65 font-light leading-relaxed mb-7">
-          We'll let you know when a lending cycle is ending.
-        </p>
-
-        <ul className="divide-y divide-taupe/30 border-y border-taupe/40">
-          <ReminderToggleRow
-            label="In-App Notifications"
-            hint="A gentle nudge inside Clem."
-            checked={prefs.inApp}
-            onChange={(v) => reminderPrefs.set({ inApp: v })}
-          />
-          <ReminderToggleRow
-            label="Text Message Reminders"
-            hint="A short SMS the morning it's due."
-            checked={prefs.sms}
-            onChange={(v) => reminderPrefs.set({ sms: v })}
-          />
-        </ul>
-      </div>
-    </section>
+    <div className="flex items-center justify-between gap-4 py-5">
+      <span className="flex items-start gap-4 font-light">
+        <Sparkles className="mt-0.5 size-4 shrink-0 text-ink/50" strokeWidth={1} />
+        <span>
+          <span className="block text-sm text-ink/85">AI features</span>
+          <span className="mt-0.5 block font-serif text-xs italic text-ink/50">
+            {granted
+              ? "On. Photos and closet details are sent to AI providers when you use these tools."
+              : "Off. Turn on to tag, edit photos and get outfit ideas."}
+          </span>
+        </span>
+      </span>
+      <button
+        type="button"
+        onClick={() => (granted ? setAiConsent(false) : void ensureAiConsent({ force: true }))}
+        className="shrink-0 text-[10px] uppercase tracking-[0.22em] text-mauve underline underline-offset-4"
+      >
+        {granted ? "Turn off" : "Turn on"}
+      </button>
+    </div>
   );
 }
-
-function ReminderToggleRow({
-  label,
-  hint,
-  checked,
-  onChange,
-}: {
-  label: string;
-  hint: string;
-  checked: boolean;
-  onChange: (v: boolean) => void;
-}) {
-  return (
-    <li className="flex items-center justify-between gap-4 py-5">
-      <div className="min-w-0">
-        <p className="text-sm text-ink font-light">{label}</p>
-        <p className="font-serif italic text-xs text-ink/55 mt-0.5">{hint}</p>
-      </div>
-      <Switch
-        checked={checked}
-        onCheckedChange={onChange}
-        className="data-[state=checked]:bg-[#8B8B6B] data-[state=unchecked]:bg-ink/15"
-      />
-    </li>
-  );
-}
-

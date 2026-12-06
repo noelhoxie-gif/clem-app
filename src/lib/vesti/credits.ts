@@ -2,15 +2,20 @@ import { useEffect, useState } from "react";
 
 const CREDITS_KEY = "clem.credits";
 const RENEWAL_KEY = "clem.credits.month";
-const DEFAULT_CREDITS = 25;
+const GRANT_KEY = "clem.credits.grant.100";
+const DEFAULT_CREDITS = 100;
+/** One-time top-up for a device that already had a balance when this allowance was introduced. */
+const TOP_UP = 100;
 
+/** Every AI image action costs one credit. */
 export const CREDIT_COSTS = {
   bgRemoval: 1,
   aiSuggest: 1,
-  flatLay: 5,
-  smartEdit: 3,
-  randomEdit: 3,
-  gptStudio: 5,
+  flatLay: 1,
+  smartEdit: 1,
+  randomEdit: 1,
+  gptStudio: 1,
+  tryOn: 1,
 } as const;
 
 function currentMonth(): string {
@@ -22,16 +27,21 @@ function emit() {
   window.dispatchEvent(new CustomEvent("clem.credits"));
 }
 
-/** Returns balance, renewing to DEFAULT_CREDITS if the calendar month has rolled over. */
+/**
+ * Returns the balance. Applies the one-time top-up to an existing balance, then renews to
+ * DEFAULT_CREDITS when the calendar month has rolled over.
+ */
 export function getCredits(): number {
   try {
-    const month = currentMonth();
-    const stored = localStorage.getItem(RENEWAL_KEY);
-    if (stored !== month) {
-      // New month — reset
+    const existing = localStorage.getItem(CREDITS_KEY);
+    if (existing !== null && localStorage.getItem(GRANT_KEY) !== "done") {
+      localStorage.setItem(CREDITS_KEY, String(Number(existing) + TOP_UP));
+      localStorage.setItem(GRANT_KEY, "done");
+    }
+    if (localStorage.getItem(RENEWAL_KEY) !== currentMonth()) {
+      // New month: reset to the monthly allowance and remember the month.
       localStorage.setItem(CREDITS_KEY, String(DEFAULT_CREDITS));
-      localStorage.setItem(RENEWAL_KEY, month);
-      return DEFAULT_CREDITS;
+      localStorage.setItem(RENEWAL_KEY, currentMonth());
     }
     const balance = localStorage.getItem(CREDITS_KEY);
     return balance !== null ? Number(balance) : DEFAULT_CREDITS;
@@ -50,7 +60,6 @@ export function consumeCredits(amount: number): boolean {
 }
 
 export function addCredits(amount: number): void {
-  getCredits(); // trigger renewal check first
   try { localStorage.setItem(CREDITS_KEY, String(getCredits() + amount)); } catch { /* ignore */ }
   emit();
 }

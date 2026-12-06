@@ -1,5 +1,6 @@
-// Lending data model (mock). Shared between Closet grid and /lent detail.
-// In a real backend these would be persisted records, not module constants.
+// Lending data model. Shared between Closet grid, Profile, and /lent detail.
+// Loans aren't recorded anywhere yet, so every reader sees an empty list until a
+// persisted store backs getLoans().
 
 export interface Loan {
   itemId: string;
@@ -8,28 +9,13 @@ export interface Loan {
   due: string;   // ISO yyyy-mm-dd
 }
 
-function iso(offsetDays: number): string {
-  const d = new Date();
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() + offsetDays);
-  return d.toISOString().slice(0, 10);
-}
-
-// Built lazily so SSR and client agree on the same set of mock loans
-// (the offsets are stable; only the resolved ISO strings differ by day).
 export function getLoans(): Loan[] {
-  return [
-    { itemId: "i21", borrower: "Maya Chen",    start: iso(-3),  due: iso(4) },
-    { itemId: "i24", borrower: "Liv Bauer",    start: iso(-5),  due: iso(0) },
-    { itemId: "i30", borrower: "Priya Shah",   start: iso(-10), due: iso(-2) },
-    { itemId: "i29", borrower: "Elena Cortez", start: iso(-1),  due: iso(6) },
-    { itemId: "i26", borrower: "Sasha Marin",  start: iso(-7),  due: iso(1) },
-  ];
+  return [];
 }
 
 // Pieces the owner has marked as not available to lend (sentimental, fragile,
-// etc.). Mock set — would be a per-item flag in a real schema.
-export const NOT_LENDABLE = new Set<string>(["i01", "i02", "i05", "i10", "i15"]);
+// etc.). Would be a per-item flag in a real schema; nothing sets it yet.
+export const NOT_LENDABLE = new Set<string>();
 
 export function getLoanForItem(itemId: string): Loan | undefined {
   return getLoans().find((l) => l.itemId === itemId);

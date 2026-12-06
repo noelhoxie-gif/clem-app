@@ -3,6 +3,8 @@ import { useMemo, useRef, useState } from "react";
 import { PageShell } from "@/components/vesti/PageShell";
 import { useCloset, type Category, type Season } from "@/lib/vesti/store";
 import { SHOP_CATALOG } from "@/lib/vesti/suggestions";
+import { eligibleFor } from "@/lib/vesti/shop-fit";
+import { useProfile } from "@/lib/vesti/profile";
 import { useWearLog, wearLog, todayISO } from "@/lib/vesti/wear-log";
 import { LogWearSheet } from "@/components/vesti/LogWearSheet";
 import { Sparkles, ArrowUpRight, Shirt, CalendarDays, TrendingUp, Users } from "lucide-react";
@@ -56,6 +58,7 @@ type Filter = "all" | "covered" | "gaps";
 
 function TrendsPage() {
   const { items } = useCloset();
+  const { profile } = useProfile();
   const { entries } = useWearLog();
   const { label, season } = currentSeason();
   const [filter, setFilter] = useState<Filter>("all");
@@ -81,15 +84,17 @@ function TrendsPage() {
       else if (anyColorOverlap) coverage = "partial";
       else coverage = "gap";
 
+      const forMe = (s: (typeof SHOP_CATALOG)[number]) => eligibleFor(profile.shopFor, s.cut, s.name);
       const pick = SHOP_CATALOG.find(
         (s) =>
           s.category === trend.category &&
+          forMe(s) &&
           s.palette.some((p) => trend.colors.includes(p)),
-      ) ?? SHOP_CATALOG.find((s) => s.category === trend.category);
+      ) ?? SHOP_CATALOG.find((s) => s.category === trend.category && forMe(s));
 
       return { trend, coverage, ownedCount: ownedInCat.length, pick };
     });
-  }, [items, seasonal, season]);
+  }, [items, seasonal, season, profile.shopFor]);
 
   const gapCount = analysis.filter((a) => a.coverage === "gap").length;
   const coveredCount = analysis.filter((a) => a.coverage === "covered").length;

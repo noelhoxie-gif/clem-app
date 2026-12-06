@@ -3,11 +3,17 @@ import { useRef, useState } from "react";
 import { PageShell } from "@/components/vesti/PageShell";
 import { ImageWorkingOverlay } from "@/components/vesti/ImageWorkingOverlay";
 import { StudioJobStrip } from "@/components/vesti/StudioJobStrip";
+import { DuplicateItemDialog } from "@/components/vesti/DuplicateItemDialog";
 import { CATEGORIES, SEASONS, type Category, type Season, type DepartingIntent, closet } from "@/lib/vesti/store";
+import { inferCategory, isAccessoryText, resolveCategory } from "@/lib/vesti/categorize";
 import { useBrandNames, matchKnownBrand } from "@/lib/vesti/brands";
-import { uploadClosetImage, replaceBackground, flatLayPhoto, smartEditPhoto } from "@/lib/vesti/supabase-storage";
+import { findLikelyDuplicate, type DuplicateMatch } from "@/lib/vesti/duplicates";
+import { replaceBackground, flatLayPhoto, smartEditPhoto } from "@/lib/vesti/supabase-storage";
+import { finishItemPhoto } from "@/lib/vesti/item-photo";
 import { useStudioQueue } from "@/lib/vesti/use-studio-queue";
-import { useCredits, consumeCredits, addCredits, CREDIT_COSTS } from "@/lib/vesti/credits";
+import { useCredits, consumeCredits, CREDIT_COSTS } from "@/lib/vesti/credits";
+import { geminiFetch } from "@/lib/api/ai";
+import { ATTRIBUTE_PROMPT, parseAttributes, type ItemAttributes } from "@/lib/vesti/attributes";
 import { ArrowLeft, Camera, Link2, Sparkles, Wand2, Layers, Wand, Zap } from "lucide-react";
 
 function compressImage(file: File | Blob, maxPx = 900, quality = 0.82): Promise<Blob> {
@@ -38,20 +44,7 @@ export const Route = createFileRoute("/add")({
 
 type Mode = "photo" | "link";
 
-function inferCategory(text: string): Category {
-  const t = text.toLowerCase();
-  if (/(boot|sneaker|heel|shoe|loafer|sandal|mule)/.test(t)) return "Shoes";
-  if (/(coat|trench|jacket|blazer|parka)/.test(t)) return "Outerwear";
-  if (/(bag|necklace|earring|belt|scarf|hat|jewel|ring|sunglass)/.test(t)) return "Accessories";
-  if (/(pant|trouser|jean|skirt|short|legging)/.test(t)) return "Bottoms";
-  if (/(dress|gown|jumpsuit|romper|maxi|midi|mini dress)/.test(t)) return "Dresses";
-  if (/(sweater|sweatshirt|pullover|hoodie|knit|cardigan|fleece|cable)/.test(t)) return "Sweaters";
-  return "Tops";
-}
-
-async function detectClothingAI(imageBlob: Blob): Promise<{ name?: string; category?: Category; color?: string; season?: Season; brand?: string } | null> {
-  const key = import.meta.env.VITE_GEMINI_API_KEY as string | undefined;
-  if (!key) return null;
+async function detectClothingAI(imageBlob: Blob): Promise<{ name?: string; category?: Category; color?: string; season?: Season; brand?: string; attributes?: ItemAttributes } | null> {
   const base64 = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve((reader.result as string).split(",")[1]);
@@ -59,7 +52,7 @@ async function detectClothingAI(imageBlob: Blob): Promise<{ name?: string; categ
     reader.readAsDataURL(imageBlob);
   });
   const models = ["gemini-3.1-flash-lite", "gemini-2.5-flash"];
-  const body = JSON.stringify({
+  const body = {
     contents: [{ role: "user", parts: [
       { inline_data: { mime_type: "image/jpeg", data: base64 } },
       { text: `Analyze this clothing item image. Return a JSON object with exactly these fields:
@@ -68,18 +61,16 @@ async function detectClothingAI(imageBlob: Blob): Promise<{ name?: string; categ
 - "color": primary color in one or two words
 - "season": one of: Warm, Cold, Year-round
 - "brand": the brand name ONLY if a logo, woven label, hang tag, or other marking is clearly legible in the photo. If no brand marking is visible or you would just be guessing from the garment's style, set this to null — never guess a brand from cut or style alone.
+${ATTRIBUTE_PROMPT}
 
 Output only the JSON object, nothing else.` }
     ]}],
-    generationConfig: { temperature: 0.1, maxOutputTokens: 160, responseMimeType: "application/json" },
-  });
+    generationConfig: { temperature: 0.1, maxOutputTokens: 320, responseMimeType: "application/json" },
+  };
   try {
     let res: Response | null = null;
     for (const model of models) {
-      res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${key}`,
-        { method: "POST", headers: { "Content-Type": "application/json" }, body }
-      );
+      res = await geminiFetch(model, body);
       if (res.status !== 429) break;
       await new Promise((r) => setTimeout(r, 1000));
     }
@@ -95,10 +86,15 @@ Output only the JSON object, nothing else.` }
     const verifiedBrand = await matchKnownBrand(parsed.brand);
     return {
       name: parsed.name,
-      category: parsed.category,
+      // Gemini answers with free text ("Handbag", "Bags"), so map it onto a real
+      // category and let an outright accessory name override a wrong label.
+      category: parsed.category || parsed.name
+        ? resolveCategory(parsed.category, parsed.name ?? "")
+        : undefined,
       color: parsed.color,
       season: parsed.season,
       brand: verifiedBrand ?? undefined,
+      attributes: parseAttributes(parsed) ?? undefined,
     };
   } catch {
     return null;
@@ -116,7 +112,9 @@ function AddPage() {
   const [color, setColor] = useState("");
   const [link, setLink] = useState("");
   const [category, setCategory] = useState<Category>("Tops");
+  const [categoryTouched, setCategoryTouched] = useState(false);
   const [season, setSeason] = useState<Season>("Year-round");
+  const [detectedAttrs, setDetectedAttrs] = useState<{ attributes: ItemAttributes; basis: { name?: string; category?: Category; color?: string; season?: Season } } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [rawFile, setRawFile] = useState<File | Blob | null>(null);
   const [cleaningBg, setCleaningBg] = useState(false);
@@ -127,8 +125,6 @@ function AddPage() {
   const [smartEditError, setSmartEditError] = useState<string | null>(null);
   const [studioError, setStudioError] = useState<string | null>(null);
   const [studioStyle, setStudioStyle] = useState<"studio" | "editorial" | "luxe" | "casual">("studio");
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState<string | null>(null);
   const [linkLoading, setLinkLoading] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
   const [detecting, setDetecting] = useState(false);
@@ -138,6 +134,7 @@ function AddPage() {
   const [memoryStory, setMemoryStory] = useState("");
   const [memoryOccasion, setMemoryOccasion] = useState("");
   const [memoryPerson, setMemoryPerson] = useState("");
+  const [duplicateMatch, setDuplicateMatch] = useState<DuplicateMatch | null>(null);
   const {
     jobs: studioJobs,
     enqueue: enqueueStudio,
@@ -173,6 +170,13 @@ function AddPage() {
         if (detected.color) setColor(detected.color);
         if (detected.season) setSeason(detected.season);
         if (detected.brand) setBrand((current) => current || detected.brand!);
+        if (detected.attributes) {
+          // Remember what the description was based on, so it is dropped if the fields are edited.
+          setDetectedAttrs({
+            attributes: detected.attributes,
+            basis: { name: detected.name, category: detected.category, color: detected.color, season: detected.season },
+          });
+        }
       }
     }
   };
@@ -313,40 +317,79 @@ function AddPage() {
     }
   };
 
-  const onSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!preview || !name.trim()) return;
-    setUploading(true);
-    setUploadError(null);
-    let imageUrl = preview;
-    if (rawFile) {
-      try {
-        imageUrl = await uploadClosetImage(rawFile);
-      } catch (err) {
-        setUploading(false);
-        setUploadError(
-          `Image upload failed: ${err instanceof Error ? err.message : "unknown error"}. Create a public "closet-images" bucket in Supabase Storage and try again.`,
-        );
-        return;
-      }
-    }
-    setUploading(false);
-    closet.addItem({
+  const commitItem = () => {
+    if (!preview || !name.trim() || !color.trim()) return;
+    const attributes =
+      detectedAttrs &&
+      (detectedAttrs.basis.name === undefined || detectedAttrs.basis.name === name) &&
+      (detectedAttrs.basis.category === undefined || detectedAttrs.basis.category === category) &&
+      (detectedAttrs.basis.color === undefined || detectedAttrs.basis.color === color) &&
+      (detectedAttrs.basis.season === undefined || detectedAttrs.basis.season === season)
+        ? detectedAttrs.attributes
+        : undefined;
+    const fields = {
       name: name.trim(),
       brand: brand.trim() || undefined,
       color: color.trim() || undefined,
       category,
       season,
-      image: imageUrl,
+      attributes,
       status: status === "active" ? undefined : status,
       departing: status === "departing" ? { intent: departingIntent } : undefined,
       memory: status === "vault" ? { story: memoryStory.trim(), occasion: memoryOccasion.trim() || undefined, person: memoryPerson.trim() || undefined } : undefined,
-    });
+    };
+    if (!rawFile) {
+      // The photo is already a web address (from a product link), so there is nothing to upload.
+      closet.addItem({ ...fields, image: preview });
+      navigate({ to: "/" });
+      return;
+    }
+    // Show the item straight away with the local photo, then upload it in the background.
+    const item = closet.addItem({ ...fields, image: preview }, { saveToCloud: false });
     navigate({ to: "/" });
+    void finishItemPhoto(item.id, rawFile, item.name);
+  };
+
+  const onSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!preview || !name.trim() || !color.trim()) return;
+    const match = findLikelyDuplicate(
+      {
+        name: name.trim(),
+        brand: brand.trim() || undefined,
+        color: color.trim() || undefined,
+        category,
+        image: preview,
+      },
+      closet.get().items,
+    );
+    if (match) {
+      setDuplicateMatch(match);
+      return;
+    }
+    commitItem();
   };
 
   return (
     <PageShell title="Add">
+      <DuplicateItemDialog
+        open={!!duplicateMatch}
+        match={duplicateMatch}
+        onCancel={() => setDuplicateMatch(null)}
+        onAddAnyway={() => {
+          setDuplicateMatch(null);
+          void commitItem();
+        }}
+        onViewExisting={
+          duplicateMatch
+            ? () => {
+                const id = duplicateMatch.item.id;
+                setDuplicateMatch(null);
+                void navigate({ to: "/item/$itemId", params: { itemId: id } });
+              }
+            : undefined
+        }
+      />
       <section className="px-6 pt-4 pb-10">
         <Link to="/" className="inline-flex items-center gap-1 text-xs text-muted-foreground mb-4">
           <ArrowLeft className="size-3.5" /> Closet
@@ -405,14 +448,9 @@ function AddPage() {
               <div className="mt-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <p className="text-[9px] uppercase tracking-[0.22em] text-ink/40">Image tools</p>
-                  <button
-                    type="button"
-                    onClick={() => addCredits(25)}
-                    className="text-[9px] uppercase tracking-[0.22em] text-mauve font-mono inline-flex items-center gap-1 active:opacity-60 transition"
-                  >
+                  <span className="text-[9px] uppercase tracking-[0.22em] text-mauve font-mono">
                     {credits} credits
-                    {credits <= 5 && <span className="bg-mauve/15 text-mauve rounded-full px-1.5 py-0.5 text-[8px]">+ Add</span>}
-                  </button>
+                  </span>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <button
@@ -473,13 +511,9 @@ function AddPage() {
                   const msg = bgError ?? flatLayError ?? smartEditError ?? studioError;
                   const clear = () => { setBgError(null); setFlatLayError(null); setSmartEditError(null); setStudioError(null); };
                   return msg === "not-enough" ? (
-                    <div className="flex items-center gap-2">
-                      <p className="text-[10px] text-destructive">Not enough credits.</p>
-                      <button type="button" onClick={() => { addCredits(25); clear(); }}
-                        className="text-[10px] text-mint underline underline-offset-2 active:opacity-60">
-                        Add 25 free credits
-                      </button>
-                    </div>
+                    <p className="text-[10px] text-destructive">
+                      Not enough credits. They renew at the start of next month.
+                    </p>
                   ) : (
                     <p className="text-[10px] text-destructive">{msg}</p>
                   );
@@ -517,8 +551,12 @@ function AddPage() {
             <input
               value={name}
               onChange={(e) => {
-                setName(e.target.value);
-                setCategory(inferCategory(e.target.value));
+                const next = e.target.value;
+                setName(next);
+                // A hand-picked category stands, unless the name plainly says
+                // otherwise ("Mini Purse" is never a top).
+                if (isAccessoryText(next)) setCategory("Accessories");
+                else if (!categoryTouched) setCategory(inferCategory(next));
               }}
               required
               placeholder="Silk slip dress"
@@ -551,7 +589,7 @@ function AddPage() {
               })()}
             </div>
             <div>
-              <label className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Color</label>
+              <label className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground">Color <span className="normal-case tracking-normal text-mauve">(needed to pair outfits)</span></label>
               <input value={color} onChange={(e) => setColor(e.target.value)} placeholder="Sage" className="mt-1 w-full rounded-xl bg-card border border-border px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-mint/30" />
             </div>
           </div>
@@ -567,7 +605,7 @@ function AddPage() {
                 <button
                   key={c}
                   type="button"
-                  onClick={() => setCategory(c)}
+                  onClick={() => { setCategory(c); setCategoryTouched(true); }}
                   className={`px-4 py-1.5 rounded-full text-xs transition ${
                     category === c ? "bg-sage text-cream" : "bg-mint-soft/40 text-foreground"
                   }`}
@@ -661,15 +699,12 @@ function AddPage() {
             )}
           </div>
 
-          {uploadError && (
-            <p className="text-[10px] text-destructive leading-snug">{uploadError}</p>
-          )}
           <button
             type="submit"
-            disabled={!preview || !name.trim() || uploading}
+            disabled={!preview || !name.trim() || !color.trim()}
             className="w-full rounded-full bg-primary text-primary-foreground py-3 text-sm font-medium mt-3 active:scale-[0.98] transition disabled:opacity-40"
           >
-            {uploading ? "Saving…" : "Add to closet"}
+            Add to closet
           </button>
         </form>
       </section>

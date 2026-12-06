@@ -71,6 +71,15 @@ if (typeof window !== "undefined") {
   }
 }
 
+/**
+ * True when a session was restored from localStorage at module load. Lets the
+ * UI tell "signed in, still resolving" apart from "definitely a visitor"
+ * without waiting on getSession().
+ */
+export function hasPersistedSession(): boolean {
+  return _session !== null;
+}
+
 async function _refreshSession(): Promise<SupabaseSession | null> {
   const rt = (_session as StoredSession | null)?.refresh_token;
   if (!rt) return null;
@@ -199,10 +208,18 @@ export const supabase = {
       const expires_in = parseInt(params.get("expires_in") ?? "3600", 10);
       if (!access_token) return false;
       try {
-        const parts = access_token.split(".");
-        const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: string; email?: string };
-        _save({ access_token, refresh_token, expires_in, user: { id: payload.sub ?? "", email: payload.email } });
+        // Never trust the link's own token contents: ask Supabase who the token belongs to,
+        // and only keep it if Supabase accepts it. The user comes from Supabase's answer.
+        const res = await fetch(`${URL_BASE}/auth/v1/user`, {
+          headers: { apikey: ANON_KEY, Authorization: `Bearer ${access_token}` },
+        }).catch(() => null);
+        if (!res?.ok) return false;
+        const user = (await res.json().catch(() => null)) as SupabaseUser | null;
+        if (!user || typeof user.id !== "string" || !user.id) return false;
+        _save({ access_token, refresh_token, expires_in, user });
         _isRecoverySession = true;
+        // Keep the token out of browser history and the Referer header.
+        try { window.history.replaceState(null, "", window.location.pathname + window.location.search); } catch { /* ignore */ }
         return true;
       } catch {
         return false;

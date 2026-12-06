@@ -11,13 +11,15 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Capacitor } from "@capacitor/core";
 import { StatusBar, Style } from "@capacitor/status-bar";
 import { Toaster } from "@/components/ui/sonner";
+import { AiConsentDialog } from "@/components/vesti/AiConsentDialog";
 
 import appCss from "../styles.css?url";
-import { reportLovableError } from "../lib/lovable-error-reporting";
 import { AuthProvider, useAuth } from "@/lib/auth-context";
 import { supabase } from "@/lib/supabase";
 import { hasSeenTutorial } from "@/lib/vesti/tutorial";
 import { useProfile } from "@/lib/vesti/profile";
+import { SITE_NAME, SITE_URL } from "@/lib/site";
+import { APP_JSON_LD } from "@/lib/app-schema";
 
 // Capture the URL hash synchronously at module-load time, before TanStack
 // Router (or any other effect) can normalise / clear it.
@@ -48,9 +50,6 @@ function NotFoundComponent() {
 function ErrorComponent({ error, reset }: { error: Error; reset: () => void }) {
   console.error(error);
   const router = useRouter();
-  useEffect(() => {
-    reportLovableError(error, { boundary: "tanstack_root_error_component" });
-  }, [error]);
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
@@ -92,15 +91,28 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { name: "mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-capable", content: "yes" },
       { name: "apple-mobile-web-app-status-bar-style", content: "default" },
-      { title: "Clem — Your digital closet" },
-      { name: "description", content: "Organize your wardrobe, plan outfits for every occasion, and discover new looks with AI." },
-      { name: "author", content: "Clem" },
-      { property: "og:title", content: "Clem — Your digital closet" },
-      { property: "og:description", content: "Organize your wardrobe, plan outfits for every occasion, and discover new looks with AI." },
+      { title: SITE_NAME },
+      {
+        name: "description",
+        content:
+          "Clem is a digital closet app: organize clothes you own, plan outfits, and optionally import clothing purchases from Gmail with read-only access.",
+      },
+      { name: "author", content: SITE_NAME },
+      { name: "application-name", content: SITE_NAME },
+      { name: "apple-mobile-web-app-title", content: SITE_NAME },
+      { property: "og:site_name", content: SITE_NAME },
+      { property: "og:title", content: SITE_NAME },
+      {
+        property: "og:description",
+        content:
+          "Clem is a digital closet app: organize clothes you own, plan outfits, and optionally import clothing purchases from Gmail with read-only access.",
+      },
       { property: "og:type", content: "website" },
+      { property: "og:url", content: SITE_URL },
       { name: "twitter:card", content: "summary_large_image" },
     ],
     links: [
+      { rel: "canonical", href: SITE_URL },
       { rel: "stylesheet", href: appCss },
       { rel: "manifest", href: "/manifest.json" },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
@@ -110,6 +122,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
         href: "https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&family=Jost:wght@200;300;400;500;600&display=swap",
       },
     ],
+    scripts: [{ type: "application/ld+json", children: APP_JSON_LD }],
   }),
   shellComponent: RootShell,
   component: RootComponent,
@@ -136,7 +149,8 @@ function AuthGuard() {
   const { profile } = useProfile();
   const router = useRouter();
   const pathname = router.state.location.pathname;
-  const isPublicPage = pathname === "/login" || pathname === "/reset-password";
+  const isAuthFormPage = pathname === "/login" || pathname === "/reset-password";
+  const isAnonymousAllowedPage = pathname === "/" || pathname === "/privacy";
   const isTutorialPage = pathname === "/tutorial";
   const isOnboardingPage = pathname === "/onboarding";
   const [mounted, setMounted] = useState(false);
@@ -150,8 +164,13 @@ function AuthGuard() {
     // Router may normalise the URL before this effect runs, clearing the hash.
     const params = new URLSearchParams(_initialHash.slice(1));
     if (params.get("type") === "recovery") {
-      void supabase.auth.setSessionFromHash(_initialHash).then(() => {
-        window.location.replace("/reset-password");
+      void supabase.auth.setSessionFromHash(_initialHash).then((ok) => {
+        window.location.replace(
+          ok
+            ? "/reset-password"
+            : "/reset-password#error=invalid_link&error_description=" +
+                encodeURIComponent("This reset link is invalid or has expired. Please request a new one."),
+        );
       });
       return;
     }
@@ -160,13 +179,13 @@ function AuthGuard() {
       return;
     }
 
-    if (!user && !isPublicPage) {
+    if (!user && !isAuthFormPage && !isAnonymousAllowedPage) {
       void router.navigate({ to: "/login" });
       return;
     }
 
     // First run after sign-in: show the 3-screen tour before the main app.
-    if (user && !isPublicPage && !isTutorialPage && !hasSeenTutorial()) {
+    if (user && !isAuthFormPage && pathname !== "/privacy" && !isTutorialPage && !hasSeenTutorial()) {
       void router.navigate({ to: "/tutorial" });
       return;
     }
@@ -177,7 +196,8 @@ function AuthGuard() {
     // shown on the profile page.
     if (
       user &&
-      !isPublicPage &&
+      !isAuthFormPage &&
+      pathname !== "/privacy" &&
       !isTutorialPage &&
       !isOnboardingPage &&
       hasSeenTutorial() &&
@@ -185,11 +205,11 @@ function AuthGuard() {
     ) {
       void router.navigate({ to: "/onboarding" });
     }
-  }, [mounted, user, loading, isPublicPage, isTutorialPage, isOnboardingPage, profile.completedAt, router]);
+  }, [mounted, user, loading, isAuthFormPage, isAnonymousAllowedPage, pathname, isTutorialPage, isOnboardingPage, profile.completedAt, router]);
 
   // During SSR and initial hydration, render Outlet to match server HTML.
   // Only show spinner after client mounts to avoid React #418 mismatch.
-  if (mounted && loading && !isPublicPage) {
+  if (mounted && loading && !isAuthFormPage && !isAnonymousAllowedPage) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background">
         <div className="h-6 w-6 animate-spin rounded-full border-2 border-foreground border-t-transparent" />
@@ -215,6 +235,7 @@ function RootComponent() {
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <AuthGuard />
+        <AiConsentDialog />
         <Toaster position="bottom-center" />
       </AuthProvider>
     </QueryClientProvider>

@@ -18,6 +18,8 @@ const emptyState: HeartedLookState = { looks: [] };
 let state: HeartedLookState =
   typeof window === "undefined" ? emptyState : load();
 const listeners = new Set<() => void>();
+/** Storage is read once per session, not on every component mount. */
+let didHydrate = false;
 
 function load(): HeartedLookState {
   if (typeof window === "undefined") return emptyState;
@@ -93,9 +95,13 @@ export const heartedLooks = {
 export function useHeartedLooks(): HeartedLookState {
   const [, setHydrated] = useState(false);
   useEffect(() => {
-    state = load();
+    // Re-reading storage on a later mount would discard newly hearted looks.
+    if (!didHydrate) {
+      didHydrate = true;
+      state = load();
+      listeners.forEach((listener) => listener());
+    }
     setHydrated(true);
-    listeners.forEach((listener) => listener());
   }, []);
   return useSyncExternalStore(
     heartedLooks.subscribe,

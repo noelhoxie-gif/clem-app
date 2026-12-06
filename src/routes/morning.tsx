@@ -1,8 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useCloset, type Category, type Item } from "@/lib/vesti/store";
-import { useProfile, profileStore } from "@/lib/vesti/profile";
-import { FitModel, FitModelStage } from "@/components/vesti/FitModel";
+import { useProfile } from "@/lib/vesti/profile";
 import {
   dayOfWeekLabel,
   getMorningWeather,
@@ -68,7 +67,6 @@ function MorningPage() {
   const [seed, setSeed] = useState(0);
   const [weather, setWeather] = useState<MorningWeather | null>(null);
   const [weatherLoaded, setWeatherLoaded] = useState(false);
-  const [nameDraft, setNameDraft] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   // Initial values are deterministic so SSR markup matches first client paint.
   // Real time-derived values get filled in inside the mount effect below.
@@ -214,36 +212,21 @@ function MorningPage() {
           {rushed ? blurb : quote}
         </p>
 
-        {/* Inline name capture if missing */}
-        {!profile.firstName && (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const v = nameDraft.trim();
-              if (!v) return;
-              profileStore.save({ ...profile, firstName: v });
-              setNameDraft("");
-            }}
-            className="mt-4 flex items-center gap-2 max-w-xs"
-          >
-            <input
-              value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value)}
-              placeholder="Your first name"
-              className="flex-1 bg-transparent border-b border-ink/30 py-1.5 text-sm placeholder:text-ink/40 focus:outline-none focus:border-ink"
-            />
-            <button
-              type="submit"
-              disabled={!nameDraft.trim()}
-              className="text-[10px] uppercase tracking-[0.22em] text-ink/70 disabled:opacity-40"
-            >
-              Save
-            </button>
-          </form>
-        )}
+        {/* Weather + day of week sit above the moment selector */}
+        <div className="mt-5 flex flex-wrap gap-2">
+          <Pill>
+            <Sun className="size-3" strokeWidth={1.5} />
+            {weatherLoaded
+              ? weather
+                ? `${weather.label}${weather.place ? ` · ${weather.place}` : ""}`
+                : "Weather unavailable"
+              : "Reading the sky…"}
+          </Pill>
+          {dow ? <Pill>{dow}</Pill> : null}
+        </div>
 
         {/* Moment selector — pick the moment you're styling for */}
-        <div className="mt-6 -mx-7 px-7 overflow-x-auto no-scrollbar">
+        <div className="mt-4 -mx-7 px-7 overflow-x-auto no-scrollbar">
           <div className="flex gap-1.5 min-w-max">
             {MOMENTS.map((m) => {
               const active = m === moment;
@@ -277,17 +260,7 @@ function MorningPage() {
           </div>
         </div>
 
-        {/* Context pills */}
         <div className="mt-3 flex flex-wrap gap-2">
-          <Pill>
-            <Sun className="size-3" strokeWidth={1.5} />
-            {weatherLoaded
-              ? weather
-                ? `${weather.label}${weather.place ? ` · ${weather.place}` : ""}`
-                : "Weather unavailable"
-              : "Reading the sky…"}
-          </Pill>
-          <Pill>{dow}</Pill>
           <Pill>{occasion}</Pill>
         </div>
       </header>
@@ -295,7 +268,13 @@ function MorningPage() {
       {/* The Look */}
       <main className="flex-1 px-7 pt-8 pb-6">
         <p className="font-serif italic text-base text-mauve mb-1">
-          {rushed ? "Grab this" : moment === "Morning" ? "Today's Look" : `For ${moment.toLowerCase()}`}
+          {rushed
+            ? "Grab this"
+            : profile.firstName?.trim()
+              ? `${profile.firstName.trim()}'s Look`
+              : moment === "Morning"
+                ? "Today's Look"
+                : `For ${moment.toLowerCase()}`}
         </p>
         <p className="text-[10px] uppercase tracking-[0.22em] text-ink/45 mb-3">
           From your Lookbook
@@ -310,25 +289,33 @@ function MorningPage() {
           </div>
         ) : (
           <article className="animate-rise">
-            {/* The look — rendered on the user's fit model */}
-            <FitModelStage className="py-4">
-              <FitModel
-                className="max-w-[260px]"
-                height={profile.height}
-                weight={profile.weight}
-                shape={profile.bodyShape}
-                skinTone={(profile.skinTone || "light") as never}
-                outfit={{
-                  top: look.top ?? undefined,
-                  bottom: look.bottom ?? undefined,
-                  shoes: look.shoes ?? undefined,
-                }}
-                onSlotClick={(slot) => setPicker(slot)}
-              />
-              <p className="text-center text-[10px] uppercase tracking-[0.22em] text-ink/40 pb-3">
-                Tap any piece to swap
-              </p>
-            </FitModelStage>
+            <div className="grid grid-cols-1 gap-3">
+              {pieces.map(({ item, role, slot }) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setPicker(slot)}
+                  className="min-w-0 text-left active:scale-[0.98] transition"
+                  aria-label={`Swap ${item.name}`}
+                >
+                  <div className="h-40 overflow-hidden rounded-xl border border-ink/10 bg-white p-3">
+                    <img
+                      src={item.image}
+                      alt={item.name}
+                      loading="lazy"
+                      className="h-full w-full object-contain mix-blend-multiply"
+                    />
+                  </div>
+                  <p className="mt-1.5 text-[9px] uppercase tracking-[0.18em] text-ink/45">
+                    {role}
+                  </p>
+                  <p className="truncate text-xs text-ink">{item.name}</p>
+                </button>
+              ))}
+            </div>
+            <p className="mt-3 text-center text-[10px] uppercase tracking-[0.22em] text-ink/40">
+              Tap any piece to swap
+            </p>
 
             <p className="mt-5 font-serif italic text-lg leading-snug text-ink max-w-[40ch]">
               {look.note}

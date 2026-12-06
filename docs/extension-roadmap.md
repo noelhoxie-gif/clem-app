@@ -1,5 +1,7 @@
 # Vesti Browser Extension — Roadmap
 
+> **Status: roadmap only — not implemented.** Endpoints and auth flows below are proposals.
+
 > Goal: heart any product on any retailer's site, instantly sync to your Vesti wishlist. Rakuten-style, but for outfits.
 
 ## How it works (architecture)
@@ -22,14 +24,14 @@
   - schema.org `Product` JSON-LD
   - URL contains `/product/`, `/p/`, `/shop/`
 - Click captures: URL, og:image, og:title, og:site_name, price (JSON-LD `offers.price`).
-- Sends to `POST https://project--<id>.lovable.app/api/public/wishlist/sync` with a per-user device token.
+- Sends to `POST https://clemcloset.online/api/public/wishlist/sync` (proposed endpoint, not built yet) with a per-user device token.
 - Toast: "Saved to Vesti ✓ View wishlist".
 
 ## Phase 2 — Account pairing
 
 - One-tap auth: extension opens `/connect-extension` in Vesti, user approves, token issued.
 - Token stored in `chrome.storage.local`, attached to every sync request.
-- Wishlist becomes a server-backed list (requires Lovable Cloud + auth — currently the app uses localStorage).
+- Wishlist becomes a server-backed list (requires Supabase auth plus a server-side wishlist table — currently the wishlist uses localStorage).
 
 ## Phase 3 — Smart suggestions
 
@@ -43,7 +45,7 @@
 
 ## What's needed before shipping Phase 1
 
-1. **Lovable Cloud auth** so wishlists are tied to user accounts, not per-device localStorage.
+1. **Supabase auth for the extension** so wishlists are tied to user accounts, not per-device localStorage.
 2. **Public sync endpoint** at `/api/public/wishlist/sync` with HMAC-signed device tokens.
 3. **Chrome Web Store listing** ($5 one-time dev fee).
 

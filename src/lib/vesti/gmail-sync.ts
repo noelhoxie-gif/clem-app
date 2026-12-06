@@ -1,8 +1,11 @@
 /**
  * Gmail OAuth + API client (browser-side only).
- * Uses Google Identity Services to get a short-lived access token,
- * then calls the Gmail REST API to fetch recent receipt emails.
+ * Web: Google Identity Services issues a short-lived access token.
+ * Native (iOS): system-browser OAuth with PKCE (see gmail-native-auth.ts).
+ * Either way, the Gmail REST API is then called to fetch recent receipt emails.
  */
+
+import { Capacitor } from "@capacitor/core";
 
 declare global {
   interface Window {
@@ -14,6 +17,7 @@ declare global {
             scope: string;
             callback: (response: { access_token?: string; error?: string }) => void;
           }): { requestAccessToken(): void };
+          revoke(token: string, done?: () => void): void;
         };
       };
     };
@@ -48,13 +52,44 @@ export function getStoredToken(): StoredToken | null {
   }
 }
 
-function saveToken(access_token: string, email?: string) {
-  const stored: StoredToken = { access_token, expires_at: Date.now() + 55 * 60 * 1000, email };
+function saveToken(access_token: string, email?: string, expiresInSec?: number) {
+  const lifetimeMs = expiresInSec ? Math.max(expiresInSec - 300, 60) * 1000 : 55 * 60 * 1000;
+  const stored: StoredToken = { access_token, expires_at: Date.now() + lifetimeMs, email };
   localStorage.setItem(SESSION_KEY, JSON.stringify(stored));
 }
 
 export function clearToken() {
   localStorage.removeItem(SESSION_KEY);
+}
+
+export function isGmailAuthCancelled(e: unknown): boolean {
+  return e instanceof Error && e.name === "GmailAuthCancelledError";
+}
+
+/** Clear the local token and revoke it with Google when possible. */
+export async function disconnectGmail(): Promise<void> {
+  const stored = getStoredToken();
+  clearToken();
+  if (Capacitor.isNativePlatform()) {
+    const native = await import("./gmail-native-auth");
+    await native.signOutNative(stored?.access_token).catch(() => undefined);
+    return;
+  }
+  if (!stored?.access_token) return;
+  try {
+    await loadGis();
+    await new Promise<void>((resolve) => {
+      try {
+        window.google?.accounts.oauth2.revoke(stored.access_token, () => resolve());
+        // GIS revoke is callback-based; resolve even if Google never calls back.
+        setTimeout(() => resolve(), 2500);
+      } catch {
+        resolve();
+      }
+    });
+  } catch {
+    // Local clear is enough if GIS is unavailable.
+  }
 }
 
 // ── GIS script loader ──────────────────────────────────────────────────────
@@ -75,6 +110,7 @@ function loadGis(): Promise<void> {
 // ── OAuth ──────────────────────────────────────────────────────────────────
 
 export async function connectGmail(): Promise<string> {
+  if (Capacitor.isNativePlatform()) return connectGmailNative();
   if (!CLIENT_ID) throw new Error("VITE_GOOGLE_CLIENT_ID is not set");
 
   // Return cached token if still valid
@@ -100,6 +136,50 @@ export async function connectGmail(): Promise<string> {
     });
     client.requestAccessToken();
   });
+}
+
+async function connectGmailNative(): Promise<string> {
+  const cached = getStoredToken();
+  if (cached) return cached.access_token;
+
+  const native = await import("./gmail-native-auth");
+  const tokens = (await native.refreshNative()) ?? (await native.signInNative());
+  const email = await fetchUserEmail(tokens.accessToken).catch(() => undefined);
+  saveToken(tokens.accessToken, email, tokens.expiresIn);
+  return tokens.accessToken;
+}
+
+let nativeRefresh: Promise<string | null> | null = null;
+
+/** Native only: silently replace an access token Gmail rejected with 401. */
+async function refreshAfterUnauthorized(staleToken: string): Promise<string | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  const current = getStoredToken();
+  if (current && current.access_token !== staleToken) return current.access_token;
+  nativeRefresh ??= (async () => {
+    const native = await import("./gmail-native-auth");
+    const tokens = await native.refreshNative();
+    if (!tokens) {
+      clearToken();
+      return null;
+    }
+    const email = current?.email ?? (await fetchUserEmail(tokens.accessToken).catch(() => undefined));
+    saveToken(tokens.accessToken, email, tokens.expiresIn);
+    return tokens.accessToken;
+  })()
+    .catch(() => null)
+    .finally(() => {
+      nativeRefresh = null;
+    });
+  return nativeRefresh;
+}
+
+async function gmailGet(url: string, accessToken: string): Promise<Response> {
+  const token = Capacitor.isNativePlatform() ? (getStoredToken()?.access_token ?? accessToken) : accessToken;
+  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  if (res.status !== 401) return res;
+  const fresh = await refreshAfterUnauthorized(token);
+  return fresh ? fetch(url, { headers: { Authorization: `Bearer ${fresh}` } }) : res;
 }
 
 async function fetchUserEmail(token: string): Promise<string> {
@@ -200,10 +280,7 @@ function extractProductImage(html: string): string | null {
 
 export async function fetchEmailProductImage(messageId: string, accessToken: string): Promise<string | null> {
   try {
-    const r = await fetch(
-      `${GMAIL}/messages/${messageId}?format=full`,
-      { headers: { Authorization: `Bearer ${accessToken}` } },
-    );
+    const r = await gmailGet(`${GMAIL}/messages/${messageId}?format=full`, accessToken);
     if (!r.ok) {
       console.warn(`[gmail-img] fetch failed ${r.status}`);
       return null;
@@ -336,9 +413,7 @@ export async function fetchReceiptEmails(
   async function listPage(query: string, pageToken?: string): Promise<{ messages: GmailMessage[]; nextPageToken?: string }> {
     const params = new URLSearchParams({ q: query, maxResults: "500" });
     if (pageToken) params.set("pageToken", pageToken);
-    const res = await fetch(`${GMAIL}/messages?${params.toString()}`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
+    const res = await gmailGet(`${GMAIL}/messages?${params.toString()}`, accessToken);
     const text = await res.text();
     if (!res.ok) throw new Error(`Gmail API ${res.status}: ${text.slice(0, 300)}`);
     const json = JSON.parse(text) as { messages?: GmailMessage[]; nextPageToken?: string };
@@ -366,10 +441,7 @@ export async function fetchReceiptEmails(
   let firstFetchError = "";
   async function fetchDetail(id: string): Promise<GmailMessageDetail | null> {
     for (let attempt = 0; attempt < 3; attempt++) {
-      const r = await fetch(
-        `${GMAIL}/messages/${id}?format=full`,
-        { headers: { Authorization: `Bearer ${accessToken}` } },
-      );
+      const r = await gmailGet(`${GMAIL}/messages/${id}?format=full`, accessToken);
       if (r.status === 429) {
         await new Promise((res) => setTimeout(res, (attempt + 1) * 1000));
         continue;

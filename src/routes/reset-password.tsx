@@ -16,6 +16,7 @@ function ResetPasswordPage() {
   const [done, setDone] = useState(false);
   const [ready, setReady] = useState(false);
   const [linkError, setLinkError] = useState<string | null>(null);
+  const [email, setEmail] = useState<string | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.hash.slice(1));
@@ -35,8 +36,15 @@ function ResetPasswordPage() {
       // setSessionFromHash() saved the token to localStorage before reloading.
       const { data: { session } } = await supabase.auth.getSession();
       if (session) setReady(true);
+      else setLinkError("This reset link is invalid or has expired. Please request a new one.");
     });
   }, []);
+
+  // Show whose password this will change, so a link meant for a different account is noticed.
+  useEffect(() => {
+    if (!ready) return;
+    void supabase.auth.getSession().then(({ data }) => setEmail(data.session?.user.email ?? null));
+  }, [ready]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -87,6 +95,13 @@ function ResetPasswordPage() {
       <div className="w-full max-w-sm">
         <h1 className="mb-1 font-serif text-3xl tracking-tight text-foreground italic">Clem</h1>
         <p className="mb-8 text-sm text-muted-foreground">Set a new password</p>
+
+        {ready && email && (
+          <p className="mb-4 text-xs text-muted-foreground">
+            This will change the password for <span className="text-foreground">{email}</span>. If that isn't your
+            account, close this page.
+          </p>
+        )}
 
         {!ready && (
           <p className="mb-4 text-xs text-muted-foreground">Verifying your reset link…</p>

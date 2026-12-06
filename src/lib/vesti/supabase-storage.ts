@@ -1,211 +1,106 @@
+import { Capacitor } from "@capacitor/core";
+import { getApiUrl } from "@/lib/api-base";
+import { apiErrorMessage, authedFetch } from "@/lib/api/ai";
+import { supabase } from "@/lib/supabase";
+import { AI_DECLINED_MESSAGE, ensureAiConsent } from "@/lib/vesti/ai-consent";
+
 const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL as string;
 const ANON_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
 const BUCKET = "closet-images";
 
-/** Returns the best available auth token — valid session JWT if logged in, else anon key. */
-function getToken(): string {
-  try {
-    const raw = localStorage.getItem("sb.session");
-    if (raw) {
-      const s = JSON.parse(raw) as { access_token?: string };
-      if (s.access_token) {
-        // Decode JWT payload to check expiry
-        const parts = s.access_token.split(".");
-        if (parts.length === 3) {
-          const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/"))) as { exp?: number };
-          if (payload.exp && Date.now() / 1000 < payload.exp - 30) {
-            return s.access_token;
-          }
-        }
-      }
-    }
-  } catch { /* ignore */ }
-  return ANON_KEY;
-}
-
-/** Returns the authenticated user's ID (sub claim) from the session JWT, or "anon". */
-function getUserId(): string {
-  try {
-    const raw = localStorage.getItem("sb.session");
-    if (raw) {
-      const s = JSON.parse(raw) as { access_token?: string };
-      if (s.access_token) {
-        const parts = s.access_token.split(".");
-        if (parts.length === 3) {
-          const payload = JSON.parse(atob(parts[1].replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: string };
-          if (payload.sub) return payload.sub;
-        }
-      }
-    }
-  } catch { /* ignore */ }
-  return "anon";
-}
-
-const PHOTOROOM_KEY_DEFAULT = "sk_pr_clem_c4384364b2312664bc8c18e8d307d62a1030f36e";
-const PHOTOROOM_LS_KEY = "clem.photoroom_key";
-
-function getPhotoroomKey(): string {
-  try { return localStorage.getItem(PHOTOROOM_LS_KEY) ?? PHOTOROOM_KEY_DEFAULT; } catch { return PHOTOROOM_KEY_DEFAULT; }
-}
-
-export function setPhotoroomKey(key: string): void {
-  try {
-    if (key.trim()) { localStorage.setItem(PHOTOROOM_LS_KEY, key.trim()); }
-    else { localStorage.removeItem(PHOTOROOM_LS_KEY); }
-  } catch { /* ignore */ }
-}
-
-export function getStoredPhotoroomKey(): string {
-  try { return localStorage.getItem(PHOTOROOM_LS_KEY) ?? ""; } catch { return ""; }
-}
-
-const PICSART_KEY_DEFAULT = "paat-l8v34XQiEFSmtsm0jm6320DVL1R";
-const PICSART_LS_KEY = "clem.picsart_key";
-
-function getPicsartKey(): string {
-  try { return localStorage.getItem(PICSART_LS_KEY) ?? PICSART_KEY_DEFAULT; } catch { return PICSART_KEY_DEFAULT; }
-}
-
-export function setPicsartKey(key: string): void {
-  try {
-    if (key.trim()) { localStorage.setItem(PICSART_LS_KEY, key.trim()); }
-    else { localStorage.removeItem(PICSART_LS_KEY); }
-  } catch { /* ignore */ }
-}
-
-export function getStoredPicsartKey(): string {
-  try { return localStorage.getItem(PICSART_LS_KEY) ?? ""; } catch { return ""; }
-}
-
 /**
- * Remove the background from a clothing photo via Picsart removebg API
- * and replace it with a warm linen background (#F0E2CE).
+ * The signed-in user's access token and id. getSession() refreshes an expired token, so
+ * an expired session is handled here instead of falling back to the public anon key.
+ * Throws when nobody is signed in: storage is never written anonymously.
  */
-export async function picsartRemoveBackground(file: File | Blob): Promise<Blob> {
-  const key = getPicsartKey();
-  if (!key) throw new Error("Picsart API key missing — add it in Profile → Settings.");
-
-  const formData = new FormData();
-  formData.append("image", file instanceof File ? file : new File([file], "image.jpg", { type: "image/jpeg" }));
-  formData.append("bg_color", "F0E2CE");
-  formData.append("format", "PNG");
-
-  const res = await fetch("https://api.picsart.io/tools/1.0/removebg", {
-    method: "POST",
-    headers: { "X-Picsart-API-Key": key },
-    body: formData,
-  });
-
-  if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`Picsart error ${res.status}: ${err.slice(0, 200)}`);
-  }
-
-  const json = await res.json() as { data?: { url?: string } };
-  const url = json.data?.url;
-  if (!url) throw new Error("Picsart returned no image URL");
-
-  const imgRes = await fetch(url);
-  if (!imgRes.ok) throw new Error(`Failed to download Picsart result: ${imgRes.status}`);
-  return imgRes.blob();
-}
-
-/**
- * Remove the background from a clothing photo via PhotoRoom v2 edit API
- * and replace it with a warm linen background (#F0E2CE).
- */
-export async function replaceBackground(file: File | Blob): Promise<Blob> {
-  const formData = new FormData();
-  formData.append(
-    "imageFile",
-    file instanceof File ? file : new File([file], "image.jpg", { type: "image/jpeg" }),
-  );
-  formData.append("padding", "0.1");
-  formData.append("background.color", "F0E2CE");
-
-  const res = await fetch("https://image-api.photoroom.com/v2/edit", {
-    method: "POST",
-    headers: { "x-api-key": getPhotoroomKey() },
-    body: formData,
-  });
-
-  if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`PhotoRoom error ${res.status}: ${err.slice(0, 200)}`);
-  }
-
-  return res.blob();
-}
-
-async function photoroomEdit(file: File | Blob, params: Record<string, string>): Promise<Blob> {
-  const formData = new FormData();
-  formData.append("imageFile", file instanceof File ? file : new File([file], "image.jpg", { type: "image/jpeg" }));
-  for (const [k, v] of Object.entries(params)) formData.append(k, v);
-  const res = await fetch("https://image-api.photoroom.com/v2/edit", {
-    method: "POST",
-    headers: { "x-api-key": getPhotoroomKey() },
-    body: formData,
-  });
-  if (!res.ok) {
-    const err = await res.text();
-    throw new Error(`PhotoRoom error ${res.status}: ${err.slice(0, 200)}`);
-  }
-  return res.blob();
-}
-
-/**
- * Apply PhotoRoom AI flat-lay effect (flatLay.mode=ai.auto) to a clothing photo.
- */
-export async function flatLayPhoto(file: File | Blob): Promise<Blob> {
-  return photoroomEdit(file, { "flatLay.mode": "ai.auto" });
+async function requireSession(action: string): Promise<{ token: string; userId: string }> {
+  const { data } = await supabase.auth.getSession();
+  const session = data.session;
+  if (!session?.access_token || !session.user?.id) throw new Error(`Sign in to ${action}.`);
+  return { token: session.access_token, userId: session.user.id };
 }
 
 export type ClothingCategory = "Tops" | "Bottoms" | "Dresses" | "Sweaters" | "Shoes" | "Accessories" | "Outerwear";
 
-/**
- * Category-aware smart edit: picks the best PhotoRoom effect for the clothing type.
- * - Tops / Sweaters / Outerwear / Dresses → ghost mannequin (invisible mannequin fill)
- * - Bottoms → flat lay
- * - Shoes / Accessories → background removal + soft AI shadow on white
- */
-export async function smartEditPhoto(file: File | Blob, category: ClothingCategory): Promise<Blob> {
-  switch (category) {
-    case "Tops":
-    case "Sweaters":
-    case "Outerwear":
-    case "Dresses":
-      return photoroomEdit(file, { "ghostMannequin.mode": "ai.auto" });
-    case "Bottoms":
-      return photoroomEdit(file, { "flatLay.mode": "ai.auto" });
-    case "Shoes":
-    case "Accessories":
-      return photoroomEdit(file, {
-        "removeBackground": "true",
-        "shadow.mode": "ai.soft",
-        "background.color": "FFFFFF",
-        "padding": "0.1",
-      });
-  }
+type ImageEditMode = "cutout" | "flatlay" | "smart" | "random";
+
+function blobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(new Error("Couldn't read the photo."));
+    reader.readAsDataURL(blob);
+  });
 }
 
-const RANDOM_EFFECTS = [
-  { label: "Flat lay",        params: { "flatLay.mode": "ai.auto" } },
-  { label: "Ghost mannequin", params: { "ghostMannequin.mode": "ai.auto" } },
-  { label: "Soft shadow",     params: { removeBackground: "true", "shadow.mode": "ai.soft", "background.color": "FFFFFF", padding: "0.1" } },
-  { label: "Beautify",        params: { "beautify.mode": "ai.auto", removeBackground: "true" } },
-  { label: "Ironing",         params: { "ironing.mode": "ai.auto", removeBackground: "true", "background.color": "F0E2CE" } },
-] as const;
+function dataUrlToBlob(dataUrl: string): Blob {
+  const comma = dataUrl.indexOf(",");
+  const mime = /^data:([^;,]+)/.exec(dataUrl)?.[1] ?? "image/png";
+  const bin = atob(dataUrl.slice(comma + 1));
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
 
 /**
- * Random edit: picks one of flat lay / ghost mannequin / shadow / beautify / ironing at random.
+ * Edit a clothing photo on our server (/api/image-edit, Google Gemini).
+ * Requires a signed-in user: the server verifies the Supabase session token.
+ */
+async function serverImageEdit(
+  file: File | Blob,
+  mode: ImageEditMode,
+  category?: ClothingCategory,
+): Promise<{ blob: Blob; label?: string }> {
+  const { token } = await requireSession("use photo editing");
+  if (!(await ensureAiConsent())) throw new Error(AI_DECLINED_MESSAGE);
+
+  const imageBase64 = await blobToDataUrl(await toJpeg(file));
+
+  let res: Response;
+  try {
+    res = await fetch(getApiUrl("/api/image-edit"), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ imageBase64, mode, category }),
+    });
+  } catch {
+    throw new Error("Couldn't reach the server. Check your connection and try again.");
+  }
+
+  const json = (await res.json().catch(() => ({}))) as { imageData?: string; label?: string; error?: string };
+  if (!res.ok) throw new Error(json.error ?? `Photo edit failed (${res.status})`);
+  if (!json.imageData?.startsWith("data:image/")) throw new Error("No image returned from the photo editor");
+  return { blob: dataUrlToBlob(json.imageData), label: json.label };
+}
+
+/** Remove the background from a clothing photo and replace it with warm linen (#F0E2CE). */
+export async function replaceBackground(file: File | Blob): Promise<Blob> {
+  return (await serverImageEdit(file, "cutout")).blob;
+}
+
+/** Re-present a clothing photo as a top-down flat lay. */
+export async function flatLayPhoto(file: File | Blob): Promise<Blob> {
+  return (await serverImageEdit(file, "flatlay")).blob;
+}
+
+/**
+ * Category-aware smart edit:
+ * - Tops / Sweaters / Outerwear / Dresses → ghost mannequin (invisible mannequin fill)
+ * - Bottoms → flat lay
+ * - Shoes / Accessories → clean product shot with a soft shadow on white
+ */
+export async function smartEditPhoto(file: File | Blob, category: ClothingCategory): Promise<Blob> {
+  return (await serverImageEdit(file, "smart", category)).blob;
+}
+
+/**
+ * Random edit: flat lay / ghost mannequin / soft shadow / beautify / ironing, picked on the server.
  * Returns the blob and the name of the effect applied (for display).
  */
 export async function randomEditPhoto(file: File | Blob): Promise<{ blob: Blob; label: string }> {
-  const pick = RANDOM_EFFECTS[Math.floor(Math.random() * RANDOM_EFFECTS.length)];
-  const blob = await photoroomEdit(file, { ...pick.params });
-  return { blob, label: pick.label };
+  const { blob, label } = await serverImageEdit(file, "random");
+  return { blob, label: label ?? "AI edit" };
 }
-
 /**
  * Send a clothing photo to GPT Image 2 via Replicate for AI studio processing.
  * Category-aware prompt: ghost mannequin (tops/dresses), flat lay (bottoms), product shot (shoes/accessories).
@@ -213,7 +108,7 @@ export async function randomEditPhoto(file: File | Blob): Promise<{ blob: Blob; 
  */
 
 /** Resize + convert to JPEG (max 1024px). Keeps payload well under Vercel's 4.5MB body limit. */
-function toJpeg(file: File | Blob, maxPx = 1024): Promise<Blob> {
+export function toJpeg(file: File | Blob, maxPx = 1024): Promise<Blob> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     const url = URL.createObjectURL(file);
@@ -246,15 +141,19 @@ export async function gptImageStudio(file: File | Blob, category: string, style?
     reader.readAsDataURL(fileToSend);
   });
 
-  const res = await fetch("/api/replicate-image", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ imageBase64: base64, category, style, description }),
-  });
+  const res = await authedFetch(
+    "/api/replicate-image",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ imageBase64: base64, category, style, description }),
+    },
+    { aiConsent: true },
+  );
 
   if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { error?: string };
-    throw new Error(err.error ?? `Studio error ${res.status}`);
+    const err = await res.json().catch(() => null);
+    throw new Error(apiErrorMessage(err, `Studio error ${res.status}`));
   }
 
   const { imageData } = (await res.json()) as { imageData: string };
@@ -267,10 +166,16 @@ export async function gptImageStudio(file: File | Blob, category: string, style?
 
 /** Upload a File or Blob to Supabase Storage and return the public URL. */
 export async function uploadClosetImage(file: File | Blob): Promise<string> {
-  const ext = file instanceof File && file.name.includes(".") ? file.name.split(".").pop() : "jpg";
-  const uid = getUserId();
-  const path = `${uid}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-  const contentType = file instanceof File ? file.type : "image/jpeg";
+  const rawExt = file instanceof File && file.name.includes(".") ? file.name.split(".").pop() : "jpg";
+  const ext = rawExt && /^[a-z0-9]{1,5}$/i.test(rawExt) ? rawExt.toLowerCase() : "jpg";
+  const { token, userId } = await requireSession("upload photos");
+  const path = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  const contentType = file instanceof File && file.type ? file.type : "image/jpeg";
+  // CapacitorHttp's native fetch only carries File bodies (sent as base64); a plain Blob
+  // or ArrayBuffer is rejected (CapacitorUrlRequestError 0) and a Uint8Array is UTF-8 mangled.
+  const body = Capacitor.isNativePlatform() && !(file instanceof File)
+    ? new File([file], path.split("/").pop()!, { type: contentType })
+    : file;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 30_000);
@@ -280,46 +185,31 @@ export async function uploadClosetImage(file: File | Blob): Promise<string> {
     res = await fetch(`${SUPABASE_URL}/storage/v1/object/${BUCKET}/${path}`, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${getToken()}`,
-        apikey: ANON_KEY,
+        Authorization: `Bearer ${token}`,
+        apikey: ANON_KEY, // identifies the project; the user's token is what authorizes the write
         "Content-Type": contentType,
-        "x-upsert": "true",
       },
-      body: file,
+      body,
       signal: controller.signal,
     });
   } catch (e) {
-    throw new Error(e instanceof Error && e.name === "AbortError" ? "Upload timed out after 30s — check your connection and try again." : `Upload failed: ${String(e)}`);
+    if (e instanceof Error && e.name === "AbortError") throw new Error("Upload timed out after 30s — check your connection and try again.");
+    console.error("uploadClosetImage: fetch rejected", e);
+    throw new Error("Couldn't reach the server. Check your connection and try again.");
   } finally {
     clearTimeout(timer);
   }
 
-  // If auth failed (expired token), retry with anon key
-  if (res.status === 400 || res.status === 401 || res.status === 403) {
-    const errText = await res.text();
-    if (getToken() !== ANON_KEY) {
-      const retry = await fetch(`${SUPABASE_URL}/storage/v1/object/${BUCKET}/${path}`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${ANON_KEY}`,
-          apikey: ANON_KEY,
-          "Content-Type": contentType,
-          "x-upsert": "true",
-        },
-        body: file,
-        signal: controller.signal,
-      });
-      if (!retry.ok) {
-        const retryErr = await retry.text();
-        throw new Error(`Image upload failed (${retry.status}): ${retryErr.slice(0, 200)}`);
-      }
-      return `${SUPABASE_URL}/storage/v1/object/public/${BUCKET}/${path}`;
-    }
-    throw new Error(`Image upload failed (${res.status}): ${errText.slice(0, 200)}`);
+  if (res.status === 401 || res.status === 403) {
+    throw new Error("Your session expired or you don't have permission to upload. Sign in again, then retry.");
   }
 
   if (!res.ok) {
     const err = await res.text();
+    // Storage reports a blocked write as 400 "violates row-level security" on some versions.
+    if (/row-level security|unauthorized/i.test(err)) {
+      throw new Error("Your session expired or you don't have permission to upload. Sign in again, then retry.");
+    }
     throw new Error(`Image upload failed (${res.status}): ${err.slice(0, 200)}`);
   }
 

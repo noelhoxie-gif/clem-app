@@ -45,6 +45,17 @@ function FoldersPage() {
           </button>
         </div>
 
+        <Link
+          to="/itinerary"
+          className="block mb-6 rounded-2xl border border-border/60 bg-card px-4 py-3 active:scale-[0.99] transition"
+        >
+          <p className="text-[10px] uppercase tracking-[0.22em] text-mauve mb-0.5">New</p>
+          <p className="text-sm font-medium">Plan a trip from an itinerary</p>
+          <p className="text-[11px] text-muted-foreground">
+            Upload a screenshot or PDF. Get an outfit for every day and evening, plus a packing list.
+          </p>
+        </Link>
+
         {/* Quick-start presets */}
         <div className="mb-6">
           <p className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mb-2">Quick start</p>

@@ -12,3 +12,7 @@ android/
 .vercel
 .env*
 !.env.example
+
+# Local Gmail seed OAuth token (testclem510)
+scripts/.testclem-gmail-token.json
+test-emails/seed-inbox/.token.json
