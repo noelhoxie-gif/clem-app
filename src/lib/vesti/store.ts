@@ -13,6 +13,7 @@ import {
 } from "./db";
 import { todayISO, wearLog } from "./wear-log";
 import { mergePlanIntoFolder, type MergeResult } from "./itinerary-merge";
+import { placeLookOnDay } from "./trip-days";
 import type { SavedDay } from "./itinerary-plan";
 import { correctAccessoryCategory, correctKnitCategory } from "./categorize";
 import { applyAttributeCache, rememberAttributes, type ItemAttributes } from "./attributes";
@@ -488,6 +489,19 @@ export const closet = {
       }),
     });
     dbDeleteItem(id);
+  },
+
+  /**
+   * Puts a whole look on one day of a trip, in its daytime or evening slot. Anything already on that
+   * slot stays. The pieces also join the trip, and count as worn when the day is today or earlier.
+   */
+  addLookToDay(folderId: string, date: string, slot: DaySlot, itemIds: string[]) {
+    const folder = state.folders.find((f) => f.id === folderId);
+    if (!folder || itemIds.length === 0) return;
+    const { folder: updated, added } = placeLookOnDay(folder, date, slot, itemIds);
+    setState({ ...state, folders: state.folders.map((f) => (f.id === folderId ? updated : f)) });
+    if (added.length > 0 && date <= todayISO()) wearLog.log({ date, itemIds: added });
+    dbUpsertFolder(updated);
   },
 
   toggleItemOnDay(folderId: string, date: string, itemId: string, slot: DaySlot = "day") {

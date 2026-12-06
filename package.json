@@ -14,6 +14,7 @@
     "test:looks": "node scripts/check-looks.cjs",
     "test:tryon": "node scripts/check-tryon.cjs",
     "test:itinerary": "node scripts/check-itinerary.cjs",
+    "test:events": "node scripts/check-app-events.cjs",
     "format": "prettier --write .",
     "upload:brands": "node scripts/upload-brands.mjs",
     "upload:brands:dry": "node scripts/upload-brands.mjs --dry-run",

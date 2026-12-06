@@ -2,7 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState, useEffect, useRef } from "react";
 import { PageShell } from "@/components/vesti/PageShell";
 import { geminiFetch } from "@/lib/api/ai";
-import { useCloset, closet, type Item, type Category } from "@/lib/vesti/store";
+import { useCloset, closet, type Item, type Category, type DaySlot } from "@/lib/vesti/store";
+import { addDays, daysBetween, formatDay } from "@/lib/vesti/itinerary";
 import { useProfile, type UserProfile } from "@/lib/vesti/profile";
 import { matchOccasion, type OccasionMatch } from "@/lib/vesti/occasion";
 import { buildOutfits, explainLook, proposeLooks, stylingRationale, type Outfit, type LookOptions, lookIsCoherent, lookKeys } from "@/lib/vesti/looks";
@@ -319,6 +320,16 @@ function OutfitsPage() {
   const [activeSlide, setActiveSlide] = useState(0);
   const [slideCount, setSlideCount] = useState(0);
   const [savePick, setSavePick] = useState<{ pieces: Item[]; title: string } | null>(null);
+  // A trip with dates asks which day and part of the day the look is for.
+  const [saveTrip, setSaveTrip] = useState<string | null>(null);
+  const [saveDate, setSaveDate] = useState<string | null>(null);
+  const [saveSlot, setSaveSlot] = useState<DaySlot>("day");
+  const saveTripObj = saveTrip ? folders.find((f) => f.id === saveTrip) ?? null : null;
+  const saveDays = useMemo(() => {
+    if (!saveTripObj?.startDate || !saveTripObj.endDate) return [];
+    const count = Math.min(Math.max(daysBetween(saveTripObj.startDate, saveTripObj.endDate) + 1, 0), 60);
+    return Array.from({ length: count }, (_, i) => addDays(saveTripObj.startDate!, i));
+  }, [saveTripObj]);
   // The look whose "Not for me" reasons are being asked for.
   const [rejecting, setRejecting] = useState<Outfit | null>(null);
   // "See it on me" renders, keyed by the look's fingerprint.
@@ -568,8 +579,11 @@ function OutfitsPage() {
   const chatStyled = aiOutfits.length > 0;
   const dayContext = useMemo(() => dayOfWeekContext(), []);
   const occasion: OccasionMatch | null = useMemo(
-    () => (submitted.trim() && !chatStyled ? matchOccasion(submitted, items) : null),
-    [submitted, items, chatStyled],
+    () =>
+      submitted.trim() && !chatStyled
+        ? matchOccasion(submitted, items, { location: locationAns, timeOfYear: timeOfYearAns })
+        : null,
+    [submitted, items, chatStyled, locationAns, timeOfYearAns],
   );
 
   const swapSlot = (lookIndex: number, slot: Slot, item: Item) => {
@@ -630,12 +644,42 @@ function OutfitsPage() {
 
   const saveLookToFolder = (folderId: string) => {
     if (!savePick) return;
+    const folder = folders.find((f) => f.id === folderId);
+    // A trip with dates: choose the day first.
+    if (folder?.startDate && folder.endDate) {
+      setSaveTrip(folderId);
+      setSaveDate(null);
+      return;
+    }
     closet.addItemsToFolder(folderId, savePick.pieces.map((p) => p.id));
     setSavedToFolderId(folderId);
     setTimeout(() => {
       setSavePick(null);
       setSavedToFolderId(null);
     }, 900);
+  };
+
+  const closeSave = () => {
+    setSavePick(null);
+    setSavedToFolderId(null);
+    setSaveTrip(null);
+    setSaveDate(null);
+  };
+
+  const saveLookToDay = () => {
+    if (!savePick || !saveTrip || !saveDate) return;
+    closet.addLookToDay(saveTrip, saveDate, saveSlot, savePick.pieces.map((p) => p.id));
+    const name = saveTripObj?.name ?? "your trip";
+    toast(`Added to ${name}: ${formatDay(saveDate)}, ${saveSlot === "night" ? "evening" : "daytime"}`);
+    setSavedToFolderId(saveTrip);
+    setTimeout(closeSave, 900);
+  };
+
+  const saveLookToTripOnly = () => {
+    if (!savePick || !saveTrip) return;
+    closet.addItemsToFolder(saveTrip, savePick.pieces.map((p) => p.id));
+    setSavedToFolderId(saveTrip);
+    setTimeout(closeSave, 900);
   };
 
   const createAndSave = () => {
@@ -985,7 +1029,10 @@ function OutfitsPage() {
                         >
                           <X className="size-4" strokeWidth={1.5} />
                         </button>
-                        <button type="button" onClick={() => setSavePick({ pieces, title: o.title })}
+                        <button type="button" onClick={() => {
+                          setSaveTrip(null);
+                          setSavePick({ pieces, title: o.title });
+                        }}
                           className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.18em] border border-ink/25 text-ink/70 px-3 py-2 hover:bg-ink hover:text-cream transition active:scale-95">
                           <BookmarkPlus className="size-3" strokeWidth={1.5} /> Save
                         </button>
@@ -1217,6 +1264,71 @@ function OutfitsPage() {
             <h3 className="font-serif text-xl tracking-[0.04em] uppercase text-ink mb-1">
               {savePick.title}
             </h3>
+            {saveTripObj ? (
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setSaveTrip(null)}
+                  className="mb-3 text-[10px] uppercase tracking-[0.2em] text-ink/50"
+                >
+                  ← All folders
+                </button>
+                <p className="text-sm text-ink">{saveTripObj.name}</p>
+                <p className="text-xs text-ink/60 mb-4">
+                  Choose the day and part of the day for these {savePick.pieces.length} pieces.
+                </p>
+                {saveDays.length === 0 ? (
+                  <p className="text-xs text-ink/50 italic">This trip has no days yet. Set its dates on the trip page.</p>
+                ) : (
+                  <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1">
+                    {saveDays.map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setSaveDate(d)}
+                        aria-pressed={saveDate === d}
+                        className={`shrink-0 px-3 py-2 text-[11px] border transition ${
+                          saveDate === d ? "bg-ink text-cream border-ink" : "border-ink/25 text-ink/75"
+                        }`}
+                      >
+                        {formatDay(d)}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <div className="mt-4 grid grid-cols-2 gap-2">
+                  {(["day", "night"] as const).map((slot) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      onClick={() => setSaveSlot(slot)}
+                      aria-pressed={saveSlot === slot}
+                      className={`py-2.5 text-[11px] uppercase tracking-[0.18em] border transition ${
+                        saveSlot === slot ? "bg-ink text-cream border-ink" : "border-ink/25 text-ink/75"
+                      }`}
+                    >
+                      {slot === "day" ? "Daytime" : "Evening"}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={saveLookToDay}
+                  disabled={!saveDate}
+                  className="mt-4 w-full bg-ink text-cream py-3.5 font-serif text-[12px] uppercase tracking-[0.22em] disabled:opacity-40 active:scale-[0.99] transition"
+                >
+                  {saveDate ? `Add to ${formatDay(saveDate)}` : "Pick a day"}
+                </button>
+                <button
+                  type="button"
+                  onClick={saveLookToTripOnly}
+                  className="mt-2 w-full text-[10px] uppercase tracking-[0.2em] text-ink/50 py-2"
+                >
+                  Add to the trip without a day
+                </button>
+              </div>
+            ) : (
+              <>
             <p className="text-xs text-ink/60 mb-5">
               Add all {savePick.pieces.length} pieces to a collection folder.
             </p>
@@ -1294,9 +1406,12 @@ function OutfitsPage() {
               </button>
             </form>
 
+              </>
+            )}
+
             <button
               type="button"
-              onClick={() => setSavePick(null)}
+              onClick={closeSave}
               className="mt-3 w-full text-[10px] uppercase tracking-[0.22em] text-ink/45 py-2"
             >
               Cancel

@@ -1,4 +1,5 @@
 import type { Category, Item, Season } from "./store";
+import { getAttributes } from "./attributes";
 
 export interface OccasionMatch {
   query: string;
@@ -7,8 +8,18 @@ export interface OccasionMatch {
   preferredCategories: Category[];
   preferredColors: string[];
   avoidColors: string[];
+  /** Dressiness every piece must reach (1 to 5), or null when any piece will do. */
+  minFormality: number | null;
+  /** Whether the time of year calls for an outer layer. */
+  wantsLayer: boolean;
   results: Item[];
   answer: string;
+}
+
+/** What the user said after the occasion: where, and when. */
+export interface OccasionContext {
+  location?: string;
+  timeOfYear?: string;
 }
 
 interface Rule {
@@ -18,6 +29,8 @@ interface Rule {
   prefer?: Category[];
   colors?: string[];
   avoid?: string[];
+  /** The least dressy a piece can be and still count for this occasion. */
+  minFormality?: number;
 }
 
 // Light-weight keyword rules — no LLM needed.
@@ -35,6 +48,8 @@ const RULES: Rule[] = [
     prefer: ["Tops", "Bottoms", "Shoes", "Accessories"],
     colors: ["black", "champagne", "ivory", "gold", "espresso"],
     avoid: ["white"],
+    // Guests dress at least smart casual: joggers, jeans and casual shirts are left out.
+    minFormality: 3,
   },
   {
     keywords: ["work", "office", "meeting", "interview", "presentation", "boardroom"],
@@ -80,21 +95,41 @@ const SEASON_HINTS: Array<{ words: string[]; season: Season }> = [
   { words: ["cold", "winter", "snow", "chilly", "freezing"], season: "Cold" },
 ];
 
-export function matchOccasion(query: string, items: Item[]): OccasionMatch {
+/** When the user says "fall", "December" and so on: a season, and whether to add a layer. */
+const TIME_HINTS: Array<{ re: RegExp; season?: Season; layer?: boolean }> = [
+  { re: /\b(winter|december|dec|january|jan|february|feb)\b/, season: "Cold", layer: true },
+  { re: /\b(fall|autumn|september|sept|sep|october|oct|november|nov)\b/, layer: true },
+  { re: /\b(summer|june|jun|july|jul|august|aug)\b/, season: "Warm" },
+];
+
+function timeHint(text: string | undefined): { season?: Season; layer: boolean } {
+  const t = (text ?? "").toLowerCase();
+  const hit = TIME_HINTS.find((h) => h.re.test(t));
+  return { season: hit?.season, layer: Boolean(hit?.layer) };
+}
+
+export function matchOccasion(query: string, items: Item[], context: OccasionContext = {}): OccasionMatch {
   const q = query.toLowerCase();
   const matchedRules = RULES.filter((r) => r.keywords.some((k) => q.includes(k)));
+  const when = timeHint(`${query} ${context.timeOfYear ?? ""}`);
 
-  // Always reflect the user's exact words back as the intent label.
-  const intent = query.trim() || "From your closet";
-  let season: Season | null = matchedRules.find((r) => r.season)?.season ?? null;
+  // Reflect the user's words back as the label, with the place when they gave one.
+  const place = context.location?.trim();
+  const intent = (query.trim() || "From your closet") + (place ? ` in ${place}` : "");
+  let season: Season | null = matchedRules.find((r) => r.season)?.season ?? when.season ?? null;
 
   if (!season) {
     const hint = SEASON_HINTS.find((h) => h.words.some((w) => q.includes(w)));
     if (hint) season = hint.season;
   }
 
+  const minFormality = matchedRules.reduce<number | null>(
+    (best, r) => (r.minFormality !== undefined ? Math.max(best ?? 0, r.minFormality) : best),
+    null,
+  );
+
   const preferredCategories = Array.from(
-    new Set(matchedRules.flatMap((r) => r.prefer ?? [])),
+    new Set([...matchedRules.flatMap((r) => r.prefer ?? []), ...(when.layer ? (["Outerwear"] as Category[]) : [])]),
   ) as Category[];
   const preferredColors = Array.from(
     new Set(matchedRules.flatMap((r) => r.colors ?? []).map((c) => c.toLowerCase())),
@@ -103,7 +138,10 @@ export function matchOccasion(query: string, items: Item[]): OccasionMatch {
     new Set(matchedRules.flatMap((r) => r.avoid ?? []).map((c) => c.toLowerCase())),
   );
 
-  const scored = items
+  // Pieces below the occasion's dressiness are left out, whatever their colour or category.
+  const eligible = minFormality === null ? items : items.filter((i) => getAttributes(i).formality >= minFormality);
+
+  const scored = eligible
     .map((item) => {
       let score = 0;
       const color = (item.color ?? "").toLowerCase();
@@ -135,7 +173,7 @@ export function matchOccasion(query: string, items: Item[]): OccasionMatch {
     perCat.set(item.category, n + 1);
   }
 
-  const answer = buildAnswer(intent, season, results);
+  const answer = buildAnswer(intent, results, minFormality, when.layer);
 
   return {
     query,
@@ -144,26 +182,40 @@ export function matchOccasion(query: string, items: Item[]): OccasionMatch {
     preferredCategories,
     preferredColors,
     avoidColors,
+    minFormality,
+    wantsLayer: when.layer,
     results,
     answer,
   };
 }
 
-function buildAnswer(intent: string, season: Season | null, results: Item[]): string {
+/**
+ * The words under the results. This is a quick keyword match, not Clem's stylist, so it says
+ * what it checked and what the closet is short of, rather than sounding certain.
+ */
+function buildAnswer(intent: string, results: Item[], minFormality: number | null, wantsLayer: boolean): string {
+  const what = intent;
   if (results.length === 0) {
-    return "Nothing in your closet feels quite right for this. A new piece might be worth considering.";
+    return minFormality !== null
+      ? `Nothing in your closet is dressy enough for ${what} yet. A tailored top, trousers or a pair of smart shoes would help.`
+      : "Nothing in your closet feels quite right for this. A new piece might be worth considering.";
   }
   const cats = new Set(results.map((r) => r.category));
-  const hasTop = cats.has("Tops");
-  const hasBottom = cats.has("Bottoms");
-  const hasShoes = cats.has("Shoes");
   const missing: string[] = [];
-  if (!hasTop) missing.push("a top");
-  if (!hasBottom) missing.push("a bottom");
-  if (!hasShoes) missing.push("shoes");
+  if (!cats.has("Tops")) missing.push("a top");
+  if (!cats.has("Bottoms")) missing.push("a bottom");
+  if (!cats.has("Shoes")) missing.push("shoes");
+  if (wantsLayer && !cats.has("Outerwear")) missing.push("a layer for the weather");
 
-  const seasonNote = season === "Warm" ? "warm-weather" : season === "Cold" ? "cool-weather" : "";
-  const opener = `Yes — ${results.length} ${seasonNote ? seasonNote + " " : ""}piece${results.length === 1 ? "" : "s"} from your closet feel right for ${intent.toLowerCase()}.`;
-  const gap = missing.length > 0 ? ` You're light on ${missing.join(" and ")}.` : "";
+  const count = `${results.length} piece${results.length === 1 ? "" : "s"}`;
+  const opener = minFormality !== null
+    ? `Quick match from your closet, without Clem's full stylist: ${count} ${results.length === 1 ? "is" : "are"} dressy enough for ${what}.`
+    : `Quick match from your closet, without Clem's full stylist: ${count} for ${what}.`;
+  const gap = missing.length > 0 ? ` You're light on ${joinWords(missing)}.` : "";
   return opener + gap;
+}
+
+function joinWords(words: string[]): string {
+  if (words.length <= 1) return words.join("");
+  return `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 }

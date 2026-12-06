@@ -7,7 +7,7 @@ import { useCloset, closet, type Item, type Season, type DaySlot } from "@/lib/v
 import { getTripWeather, type WeatherDay, type WeatherSummary } from "@/lib/vesti/weather";
 import { completeLook } from "@/lib/vesti/looks";
 import { currentLookOptions } from "@/lib/vesti/look-context";
-import { ArrowLeft, CalendarDays, Check, CloudSun, MapPin, Moon, Package, Plus, Share2, Sparkles, Sun, Trash2 } from "lucide-react";
+import { ArrowLeft, CalendarDays, Check, CloudSun, MapPin, Moon, Package, Pencil, Plus, Share2, Sparkles, Sun, Trash2, X } from "lucide-react";
 
 export const Route = createFileRoute("/folders/$folderId")({
   head: () => ({
@@ -43,6 +43,9 @@ function FolderDetail() {
   const [loadingWx, setLoadingWx] = useState(false);
   const [wxError, setWxError] = useState<string | null>(null);
   const navigate = useNavigate();
+  // Renaming: the name is edited in place and saved to the folder straight away.
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
 
   const inFolder = useMemo(() => items.filter((i) => folder?.itemIds.includes(i.id)), [items, folder]);
 
@@ -225,10 +228,55 @@ function FolderDetail() {
         <div className="flex justify-between items-end mb-5">
           <div>
             <p className="text-[10px] uppercase tracking-[0.22em] text-mint mb-1">Collection</p>
-            <h1 className="font-serif text-3xl leading-none tracking-[0.06em] uppercase">{folder.name}</h1>
+            {editingName ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const name = nameDraft.trim();
+                  if (!name) {
+                    toast("Give it a name");
+                    return;
+                  }
+                  if (name !== folder.name) closet.updateFolder(folder.id, { name });
+                  setEditingName(false);
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  autoFocus
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setEditingName(false);
+                  }}
+                  maxLength={60}
+                  aria-label="Name"
+                  className="min-w-0 flex-1 rounded-full bg-card border border-border px-4 py-2 font-serif text-xl tracking-[0.04em] uppercase focus:outline-none focus:ring-2 focus:ring-mint/30"
+                />
+                <button type="submit" aria-label="Save name" className="size-9 shrink-0 rounded-full bg-foreground text-background grid place-items-center active:scale-95 transition">
+                  <Check className="size-4" strokeWidth={1.75} />
+                </button>
+                <button type="button" onClick={() => setEditingName(false)} aria-label="Cancel" className="size-9 shrink-0 rounded-full border border-border grid place-items-center text-muted-foreground active:scale-95 transition">
+                  <X className="size-4" strokeWidth={1.5} />
+                </button>
+              </form>
+            ) : (
+              <h1 className="font-serif text-3xl leading-none tracking-[0.06em] uppercase break-words">{folder.name}</h1>
+            )}
             <p className="text-xs text-muted-foreground mt-2">{inFolder.length} items</p>
           </div>
           <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setNameDraft(folder.name);
+                setEditingName(true);
+              }}
+              className="size-10 rounded-full border border-border grid place-items-center text-muted-foreground active:scale-95 transition"
+              aria-label="Rename"
+            >
+              <Pencil className="size-4" strokeWidth={1.5} />
+            </button>
             <button
               type="button"
               onClick={async () => {

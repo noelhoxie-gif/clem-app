@@ -15,6 +15,24 @@ function hostBrand(url: string): string | undefined {
   }
 }
 
+// Keep in sync with titleFromLink in src/lib/vesti/wish-details.ts.
+function titleFromLink(url: string): string {
+  try {
+    const u = new URL(url);
+    const segments = u.pathname.split("/").map((s) => decodeURIComponent(s)).filter(Boolean);
+    const slug = segments.reduce((best, s) => (s.length > best.length ? s : best), "");
+    const words = slug
+      .split(/[-_+]+/)
+      .filter((w) => w && !/\d/.test(w) && /[a-z]/i.test(w));
+    if (words.length >= 2) {
+      return words.map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()).join(" ").slice(0, 90);
+    }
+  } catch {
+    /* not a valid link */
+  }
+  return hostBrand(url) ?? "Saved item";
+}
+
 // ── SSRF-safe page fetch ─────────────────────────────────────────────────────
 // The og:image fallback downloads a page the user chose. It must never reach our own
 // network or cloud metadata services, so every hop (including redirects) is checked,
@@ -371,13 +389,13 @@ export default async function handler(req: any, res: any) {
 
         return res.json({
           url,
-          title: (d.title ?? hostBrand(url) ?? "Saved item").slice(0, 140),
+          title: (d.title ?? titleFromLink(url)).slice(0, 140),
           image: imageUrl ? parsePublicHttpUrl(imageUrl, cleanUrl)?.toString() : undefined,
           brand: d.publisher ?? hostBrand(url),
           description: d.description?.slice(0, 200),
         });
       } catch {
-        return res.json({ url, title: hostBrand(url) ?? "Saved item", brand: hostBrand(url) });
+        return res.json({ url, title: titleFromLink(url), brand: hostBrand(url) });
       }
     }
 

@@ -16,6 +16,7 @@ const lib = path.join(__dirname, "..", "src", "lib", "vesti");
 const looks = require(path.join(lib, "looks.ts"));
 const attrs = require(path.join(lib, "attributes.ts"));
 const signalsLib = require(path.join(lib, "look-signals.ts"));
+const occasion = require(path.join(lib, "occasion.ts"));
 
 let failures = 0;
 let checks = 0;
@@ -580,6 +581,48 @@ check("empty closet gives no looks", looks.buildOutfits([], 0).length === 0);
   const tagged = (catalogSrc.match(/cut: "women"/g) || []).length;
   check("seven women's catalog pieces are tagged", tagged === 7, `tagged ${tagged}`);
   check("the catalog type allows a cut", /cut\?: Cut;/.test(catalogSrc));
+}
+
+// 18. Dressiness of the garments a wedding search shows, and the wedding fallback.
+{
+  const at = (name, category, extra = {}) => ({ id: `w${name}`, name, category, color: "black", season: "Year-round", image: "", createdAt: 0, ...extra });
+  const six = [
+    at("Jogger Pants", "Bottoms"), at("Blue Denim Jeans", "Bottoms"), at("Suede Chelsea Boots", "Shoes"),
+    at("Chelsea Boots", "Shoes"), at("Button-Down Shirt", "Tops"), at("Sailboat Print Button-Down Shirt", "Tops"),
+  ];
+  const f = (item) => attrs.deriveAttributes(item).formality;
+  check("joggers are loungewear (1)", f(six[0]) === 1, String(f(six[0])));
+  check("jeans are casual (2)", f(six[1]) === 2, String(f(six[1])));
+  check("Chelsea boots are smart casual (3), suede too", f(six[2]) === 3 && f(six[3]) === 3, `${f(six[2])}, ${f(six[3])}`);
+  check("a plain button-down is not formal (2.5)", f(six[4]) === 2.5, String(f(six[4])));
+  check("a printed button-down reads more casual (2)", f(six[5]) === 2, String(f(six[5])));
+  check("a dress shirt is still formal", f(at("Poplin Dress Shirt", "Tops")) >= 3.5);
+
+  const wedding = occasion.matchOccasion("October wedding", six, { location: "Paris", timeOfYear: "Fall" });
+  const names = wedding.results.map((i) => i.name).sort();
+  check("wedding keeps only pieces at smart casual or above", names.join("|") === "Chelsea Boots|Suede Chelsea Boots", names.join("|"));
+  check("wedding floor is 3", wedding.minFormality === 3);
+  check("the label names the place", wedding.intent === "October wedding in Paris", wedding.intent);
+  check("fall asks for a layer", wedding.wantsLayer === true);
+  check("answer says it is a quick match", /Quick match/.test(wedding.answer), wedding.answer);
+  check("answer does not claim certainty", !/^Yes/.test(wedding.answer));
+  check("answer names what is missing, in a list", /light on a top, a bottom and a layer/.test(wedding.answer), wedding.answer);
+
+  const dressy = [...six, at("Black Tailored Trousers", "Bottoms", { attributes: attrs.deriveAttributes({ name: "Black Tailored Trousers", category: "Bottoms", season: "Year-round" }) }), at("Ivory Silk Blouse", "Tops", { color: "ivory" }), at("Camel Wool Coat", "Outerwear", { season: "Cold" })];
+  const full = occasion.matchOccasion("October wedding", dressy, { location: "Paris", timeOfYear: "Fall" });
+  check("a layer in the closet covers fall", full.results.some((i) => i.category === "Outerwear"));
+  check("answer does not ask for a layer it has", !/layer/.test(full.answer), full.answer);
+
+  const empty = occasion.matchOccasion("October wedding", [six[0], six[1], six[5]], {});
+  check("nothing dressy says so", empty.results.length === 0 && /dressy enough/.test(empty.answer), empty.answer);
+
+  // A piece's own AI rating beats the name guess.
+  const aiRated = at("Denim Dress Trousers", "Bottoms", { attributes: { formality: 4, pattern: "solid", warmth: 3, fit: "regular", source: "ai" } });
+  check("an AI rating is trusted over the name", occasion.matchOccasion("wedding", [aiRated]).results.length === 1);
+
+  // Other occasions are unchanged: a brunch still uses jeans and joggers.
+  const brunch = occasion.matchOccasion("brunch", six);
+  check("brunch still uses casual pieces", brunch.minFormality === null && brunch.results.some((i) => /Jeans|Jogger/.test(i.name)));
 }
 
 console.log(`${checks - failures}/${checks} checks passed`);

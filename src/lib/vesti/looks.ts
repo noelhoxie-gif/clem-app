@@ -387,6 +387,12 @@ function scoreLook(outfit: Outfit, ctx: ScoreContext): number {
   const main = mainPieces(outfit);
   const formalityTarget = ctx.occasion.formality + ctx.prefs.formalityShift;
   score -= Math.abs(averageOf(main, (i) => getAttributes(i).formality) - formalityTarget) * 3;
+  // A top much dressier than the shoes reads as dressed-up sneakers (or dressed-down heels), so the
+  // average above is not enough on its own to forgive it.
+  if (outfit.top && outfit.shoes) {
+    const topGap = getAttributes(outfit.top).formality - getAttributes(outfit.shoes).formality;
+    if (topGap > 1) score -= (topGap - 1) * 3;
+  }
 
   // A coat only earns its place when it is cold (otherwise every extra piece just adds pairing points).
   if (outfit.outer) score += ctx.pack === "Cold" ? 2 : -6;

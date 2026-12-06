@@ -69,6 +69,36 @@ export function cleanProductTitle(title: string, url?: string, brand?: string): 
   return trimmed.slice(0, 90);
 }
 
+/** The store's name from a link: "josbank.com" → "Josbank". */
+export function brandFromLink(url: string): string | undefined {
+  try {
+    const h = new URL(url).hostname.replace(/^www\d?\./, "").split(".")[0];
+    return h ? h.charAt(0).toUpperCase() + h.slice(1) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A readable name from a product link, used when the page itself can't be read:
+ * "/p/traveler-collection-slim-fit-dress-shirt-5BKMC" → "Traveler Collection Slim Fit Dress Shirt".
+ * Words with digits (product codes, sizes) are dropped.
+ */
+export function titleFromLink(url: string): string {
+  try {
+    const u = new URL(url);
+    const segments = u.pathname.split("/").map((s) => decodeURIComponent(s)).filter(Boolean);
+    const slug = segments.reduce((best, s) => (s.length > best.length ? s : best), "");
+    const words = slug
+      .split(/[-_+]+/)
+      .filter((w) => w && !/\d/.test(w) && /[a-z]/i.test(w));
+    if (words.length >= 2) return words.map(capitalize).join(" ").slice(0, 90);
+  } catch {
+    /* not a valid link */
+  }
+  return brandFromLink(url) ?? "Saved item";
+}
+
 type WishLike = Pick<WishItem, "title" | "brand" | "description" | "url">;
 
 /** A word-based guess at everything the closet needs. Always returns a complete set. */

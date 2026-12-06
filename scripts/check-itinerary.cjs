@@ -392,7 +392,36 @@ const TODAY = "2026-12-06";
     check("the original folder is not changed", folder().dayAssignments === undefined && fresh.folder !== undefined);
   }
 
-  console.log(failures === 0 ? `All ${checks} checks passed.` : `${failures} of ${checks} checks FAILED.`);
+    // ── 9. Putting a whole look on one day of a trip ─────────────────────────
+  {
+    const td = require(path.join(lib, "trip-days.ts"));
+    const base = { id: "f9", name: "Trip", itemIds: ["x"], createdAt: 0, startDate: "2026-12-11", endDate: "2026-12-13", dayAssignments: { "2026-12-11": ["x"] } };
+    const day = td.placeLookOnDay(base, "2026-12-12", "day", ["a", "b"]);
+    check("a look lands on the chosen day", day.folder.dayAssignments["2026-12-12"].join() === "a,b");
+    check("other days are untouched", day.folder.dayAssignments["2026-12-11"].join() === "x");
+    check("pieces join the trip", ["x", "a", "b"].every((id) => day.folder.itemIds.includes(id)));
+    check("all of them are reported as added", day.added.join() === "a,b");
+    const evening = td.placeLookOnDay(base, "2026-12-11", "night", ["a"]);
+    check("evening goes to the evening slot, not daytime", evening.folder.nightAssignments["2026-12-11"].join() === "a" && evening.folder.dayAssignments["2026-12-11"].join() === "x");
+    const again = td.placeLookOnDay(day.folder, "2026-12-12", "day", ["a", "b", "c"]);
+    check("adding again keeps what was there", again.folder.dayAssignments["2026-12-12"].join() === "a,b,c");
+    check("only the new piece is reported as added", again.added.join() === "c");
+    check("the original folder is not changed", base.dayAssignments["2026-12-12"] === undefined);
+  }
+
+  // ── 10. A wishlist link is kept even when its page can't be read ───────
+  {
+    const wd = require(path.join(lib, "wish-details.ts"));
+    const jos = "https://www.josbank.com/p/traveler-collection-slim-fit-spread-collar-check-dress-shirt-clearance-5BKMC?utm_source=google&gclid=abc";
+    check("a product slug becomes a readable name", wd.titleFromLink(jos) === "Traveler Collection Slim Fit Spread Collar Check Dress Shirt Clearance", wd.titleFromLink(jos));
+    check("product codes and sizes are left out", !/5BKMC|16|34/.test(wd.titleFromLink(jos)));
+    check("the store comes from the domain", wd.brandFromLink(jos) === "Josbank");
+    check("a bare domain falls back to the store", wd.titleFromLink("https://www.zara.com/") === "Zara", wd.titleFromLink("https://www.zara.com/"));
+    check("junk falls back to a safe name", wd.titleFromLink("not a link") === "Saved item");
+    check("a trailing number is dropped", wd.titleFromLink("https://shop.example.com/women/linen-wide-leg-trousers-12345") === "Linen Wide Leg Trousers", wd.titleFromLink("https://shop.example.com/women/linen-wide-leg-trousers-12345"));
+  }
+
+console.log(failures === 0 ? `All ${checks} checks passed.` : `${failures} of ${checks} checks FAILED.`);
   process.exit(failures === 0 ? 0 : 1);
 })().catch((err) => {
   console.error(err);

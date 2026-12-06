@@ -27,8 +27,9 @@ export const ATTRIBUTE_PROMPT = `- "formality": number 1-5 (1 = loungewear or at
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const roundHalf = (n: number) => Math.round(n * 2) / 2;
 
+// A button-down on its own is smart casual, not formal: only a dress shirt or poplin one is.
 const FORMAL_RE =
-  /\b(blazers?|tailor(?:ed|ing)?|trousers?|slacks|blouses?|silk|satin|velvet|loafers?|heels?|pumps?|stilettos?|oxfords?|brogues?|gowns?|cocktail|evening|structured|pearl|pencil|button[- ]down|dress shirt|poplin|midi|pleated|wrap)\b/i;
+  /\b(blazers?|tailor(?:ed|ing)?|trousers?|slacks|blouses?|silk|satin|velvet|loafers?|heels?|pumps?|stilettos?|oxfords?|brogues?|gowns?|cocktail|evening|structured|pearl|pencil|dress shirt|poplin|midi|pleated|wrap)\b/i;
 const CASUAL_RE =
   /\b(tees?|t-shirts?|tshirts?|jeans?|denim|hoodies?|sweatshirts?|sneakers?|canvas|cargos?|joggers?|sweatpants|shorts|flip[- ]?flops?|tanks?|graphic|distressed|baseball|puffers?|parkas?|anoraks?|windbreakers?|fleece|bombers?)\b/i;
 const ATHLETIC_RE =
@@ -47,6 +48,16 @@ const LIGHT_RE =
 
 const LOOSE_RE = /\b(oversized|wide|relaxed|slouch(?:y)?|boxy|baggy|maxi|flowy)\b/i;
 const FITTED_RE = /\b(slim|fitted|skinny|bodycon|tailored|crop(?:ped)?|mini)\b/i;
+
+/**
+ * Garments with a settled place on the scale. The name alone decides these, so a joggers
+ * tag can never read as dressy because of another word in the title.
+ */
+const KNOWN_FORMALITY: Array<{ re: RegExp; formality: number }> = [
+  { re: /\b(joggers?|sweatpants?|track pants|lounge pants)\b/i, formality: 1 },
+  { re: /\b(jeans?|denim (pants|trousers|shorts|skirt))\b/i, formality: 2 },
+  { re: /\bchelsea\b/i, formality: 3 },
+];
 
 const BASE_FORMALITY: Record<Item["category"], number> = {
   Tops: 2.5,
@@ -70,12 +81,6 @@ export function deriveAttributes(item: Item): ItemAttributes {
   if (cached) return cached;
   if (derivedCache.size > 2000) derivedCache.clear();
 
-  let formality = BASE_FORMALITY[item.category] ?? 2.5;
-  const formalHits = (text.match(new RegExp(FORMAL_RE.source, "gi")) ?? []).length;
-  const casualHits = (text.match(new RegExp(CASUAL_RE.source, "gi")) ?? []).length;
-  formality += Math.min(formalHits, 2) * 0.8 - Math.min(casualHits, 2) * 0.8;
-  if (ATHLETIC_RE.test(text)) formality = 1;
-
   const pattern: Pattern = STRIPE_RE.test(text)
     ? "stripe"
     : CHECK_RE.test(text)
@@ -85,6 +90,19 @@ export function deriveAttributes(item: Item): ItemAttributes {
         : PRINT_RE.test(text)
           ? "print"
           : "solid";
+
+  let formality = BASE_FORMALITY[item.category] ?? 2.5;
+  const known = KNOWN_FORMALITY.find((k) => k.re.test(text));
+  if (known) {
+    formality = known.formality;
+  } else {
+    const formalHits = (text.match(new RegExp(FORMAL_RE.source, "gi")) ?? []).length;
+    const casualHits = (text.match(new RegExp(CASUAL_RE.source, "gi")) ?? []).length;
+    formality += Math.min(formalHits, 2) * 0.8 - Math.min(casualHits, 2) * 0.8;
+  }
+  // A printed top reads a little more casual than the same cut in a solid.
+  if (item.category === "Tops" && pattern !== "solid") formality -= 0.3;
+  if (ATHLETIC_RE.test(text)) formality = 1;
 
   let warmth: number = BASE_WARMTH[item.season] ?? 3;
   warmth += Math.min((text.match(new RegExp(WARM_RE.source, "gi")) ?? []).length, 2) * 0.75;

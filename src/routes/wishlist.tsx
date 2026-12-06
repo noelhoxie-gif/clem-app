@@ -9,7 +9,7 @@ import { geminiFetch } from "@/lib/api/ai";
 import { scrapeProduct, searchProducts, identifyFromImage, type ScrapedItem } from "@/lib/api/wishlist.functions";
 import { savePromotedPhoto } from "@/lib/vesti/item-photo";
 import { completeWishes } from "@/lib/vesti/wish-details-ai";
-import { inferWishDetails } from "@/lib/vesti/wish-details";
+import { inferWishDetails, titleFromLink, brandFromLink } from "@/lib/vesti/wish-details";
 
 export const Route = createFileRoute("/wishlist")({
   head: () => ({
@@ -354,7 +354,18 @@ function WishlistPage() {
       closet.addWish(item);
       setUrl("");
     } catch {
-      setError("Couldn't fetch that link. Check the URL and try again.");
+      // The page couldn't be read (blocked site, no connection, or the server was unreachable).
+      // Keep the link anyway, with a name taken from the link itself.
+      const link = url.trim();
+      const saved = closet.addWish({ url: link, title: titleFromLink(link), brand: brandFromLink(link) });
+      if (saved) {
+        setUrl("");
+        toast.message("Saved to your wishlist", {
+          description: "Couldn't read the page, so the name came from the link.",
+        });
+      } else {
+        setError("That link is already in your wishlist, or isn't a valid web link.");
+      }
     } finally {
       setAdding(false);
     }

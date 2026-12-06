@@ -1,3 +1,4 @@
+import { startAppEvents } from "@/lib/vesti/app-events";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,
@@ -222,6 +223,10 @@ function AuthGuard() {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+
+  useEffect(() => {
+    startAppEvents();
+  }, []);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
