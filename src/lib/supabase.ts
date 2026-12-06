@@ -307,12 +307,15 @@ class QueryBuilder {
     return { data: Array.isArray(data) ? data : [data], error: null };
   }
 
-  async insert(row: unknown) {
+  /** `returning: "minimal"` is for tables the caller may insert into but not read back. */
+  async insert(row: unknown, opts: { returning?: "minimal" | "representation" } = {}) {
+    const minimal = opts.returning === "minimal";
     const res = await fetch(`${URL_BASE}/rest/v1/${this._table}`, {
       method: "POST",
-      headers: { ..._headers(), "Prefer": "return=representation" },
+      headers: { ..._headers(), "Prefer": minimal ? "return=minimal" : "return=representation" },
       body: JSON.stringify(row),
     });
+    if (minimal && res.ok) return { data: null, error: null };
     const data = await res.json().catch(() => null);
     if (!res.ok) return { data: null, error: { message: (data as { message?: string })?.message ?? "Insert failed" } };
     return { data, error: null };

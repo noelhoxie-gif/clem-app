@@ -109,6 +109,18 @@ export const profileStore = {
     state = EMPTY_PROFILE;
     persist();
   },
+  /** Forgets the profile on this device only (sign-out); the account's saved profile is kept. */
+  forgetLocal() {
+    state = EMPTY_PROFILE;
+    if (typeof window !== "undefined") {
+      try {
+        localStorage.removeItem(KEY);
+      } catch {
+        /* ignore */
+      }
+    }
+    listeners.forEach((l) => l());
+  },
   async syncUser(userId: string | null) {
     didHydrate = true;
     if (!userId) {

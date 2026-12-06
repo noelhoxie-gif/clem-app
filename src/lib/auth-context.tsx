@@ -5,6 +5,7 @@ import { SITE_URL } from "./site";
 import { getApiUrl } from "./api-base";
 import { closet } from "./vesti/store";
 import { profileStore } from "./vesti/profile";
+import { clearTryOnPhoto } from "./vesti/look-tryon";
 
 interface AuthContextValue {
   user: SupabaseUser | null;
@@ -35,6 +36,26 @@ function clearOwnedStorage(storage: Storage) {
     if (key && OWNED_STORAGE_KEY.test(key)) keys.push(key);
   }
   keys.forEach((key) => storage.removeItem(key));
+}
+
+// The account whose personal data (try-on photo, profile) is on this device.
+const DEVICE_USER_KEY = "clem.deviceUser.v1";
+
+/** Removes the try-on photo, its consent and the local profile copy. */
+function forgetPersonalData() {
+  clearTryOnPhoto();
+  profileStore.forgetLocal();
+}
+
+/** When a different account signs in on this device, the previous account's personal data goes. */
+function claimDevice(userId: string) {
+  try {
+    const previous = localStorage.getItem(DEVICE_USER_KEY);
+    if (previous && previous !== userId) forgetPersonalData();
+    localStorage.setItem(DEVICE_USER_KEY, userId);
+  } catch {
+    /* storage unavailable */
+  }
 }
 
 async function deleteAccount(): Promise<{ error: string | null }> {
@@ -88,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setLoading(false);
       // Sync closet data on initial load if already authenticated
       if (session?.user?.id) {
+        claimDevice(session.user.id);
         void closet.syncUser(session.user.id);
         void profileStore.syncUser(session.user.id);
       }
@@ -98,6 +120,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } = supabase.auth.onAuthStateChange((_event, session) => {
       setSession(session);
       setUser(session?.user ?? null);
+      if (session?.user?.id) claimDevice(session.user.id);
       void closet.syncUser(session?.user?.id ?? null);
       void profileStore.syncUser(session?.user?.id ?? null);
     });
@@ -126,6 +149,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function signOut() {
     await supabase.auth.signOut();
+    forgetPersonalData();
+    try {
+      localStorage.removeItem(DEVICE_USER_KEY);
+    } catch {
+      /* storage unavailable */
+    }
   }
 
   async function resetPassword(email: string) {

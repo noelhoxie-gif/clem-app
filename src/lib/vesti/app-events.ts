@@ -54,7 +54,7 @@ async function flush(): Promise<void> {
     const batch = readQueue().filter((e) => e.user_id === uid).slice(0, BATCH);
     if (batch.length === 0) return;
     const rows = batch.map(({ key: _key, ...row }) => row);
-    const { error } = await supabase.from("app_events").upsert(rows);
+    const { error } = await supabase.from("app_events").insert(rows, { returning: "minimal" });
     if (error) return;
     const sent = new Set(batch.map((e) => e.key));
     writeQueue(readQueue().filter((e) => !sent.has(e.key)));
