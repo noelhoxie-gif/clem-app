@@ -71,7 +71,7 @@ export function TryOnRow({ gate, entry, onRender, onView }: TryOnRowProps) {
         onClick={onRender}
         className="inline-flex items-center gap-2 text-[10px] uppercase tracking-[0.18em] border border-mauve/60 text-mauve px-3 py-2 hover:bg-mauve hover:text-cream transition active:scale-95"
       >
-        See it on me · 1 credit
+        See it on me
       </button>
       {entry?.status === "error" && (
         <p className="mt-2 text-[11px] text-destructive leading-snug">{entry.error}</p>

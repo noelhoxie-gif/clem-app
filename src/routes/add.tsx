@@ -11,7 +11,6 @@ import { findLikelyDuplicate, type DuplicateMatch } from "@/lib/vesti/duplicates
 import { replaceBackground, flatLayPhoto, smartEditPhoto } from "@/lib/vesti/supabase-storage";
 import { finishItemPhoto } from "@/lib/vesti/item-photo";
 import { useStudioQueue } from "@/lib/vesti/use-studio-queue";
-import { useCredits, consumeCredits, CREDIT_COSTS } from "@/lib/vesti/credits";
 import { geminiFetch } from "@/lib/api/ai";
 import { ATTRIBUTE_PROMPT, parseAttributes, type ItemAttributes } from "@/lib/vesti/attributes";
 import { ArrowLeft, Camera, Link2, Sparkles, Wand2, Layers, Wand, Zap } from "lucide-react";
@@ -103,7 +102,6 @@ Output only the JSON object, nothing else.` }
 
 function AddPage() {
   const navigate = useNavigate();
-  const credits = useCredits();
   const brandOptions = useBrandNames();
   const [mode, setMode] = useState<Mode>("photo");
   const [preview, setPreview] = useState<string | null>(null);
@@ -159,34 +157,27 @@ function AddPage() {
     const reader = new FileReader();
     reader.onload = () => setPreview(reader.result as string);
     reader.readAsDataURL(blob);
-    // AI auto-detect (1 credit) — skip silently if insufficient
-    if (consumeCredits(CREDIT_COSTS.aiSuggest)) {
-      setDetecting(true);
-      const detected = await detectClothingAI(blob).catch(() => null);
-      setDetecting(false);
-      if (detected) {
-        if (detected.name) setName(detected.name);
-        if (detected.category) setCategory(detected.category);
-        if (detected.color) setColor(detected.color);
-        if (detected.season) setSeason(detected.season);
-        if (detected.brand) setBrand((current) => current || detected.brand!);
-        if (detected.attributes) {
-          // Remember what the description was based on, so it is dropped if the fields are edited.
-          setDetectedAttrs({
-            attributes: detected.attributes,
-            basis: { name: detected.name, category: detected.category, color: detected.color, season: detected.season },
-          });
-        }
+    setDetecting(true);
+    const detected = await detectClothingAI(blob).catch(() => null);
+    setDetecting(false);
+    if (detected) {
+      if (detected.name) setName(detected.name);
+      if (detected.category) setCategory(detected.category);
+      if (detected.color) setColor(detected.color);
+      if (detected.season) setSeason(detected.season);
+      if (detected.brand) setBrand((current) => current || detected.brand!);
+      if (detected.attributes) {
+        // Remember what the description was based on, so it is dropped if the fields are edited.
+        setDetectedAttrs({
+          attributes: detected.attributes,
+          basis: { name: detected.name, category: detected.category, color: detected.color, season: detected.season },
+        });
       }
     }
   };
 
   const onCleanBackground = async () => {
     if (!rawFile) return;
-    if (!consumeCredits(CREDIT_COSTS.bgRemoval)) {
-      setBgError("not-enough");
-      return;
-    }
     setCleaningBg(true);
     setBgError(null);
     try {
@@ -204,10 +195,6 @@ function AddPage() {
 
   const onFlatLay = async () => {
     if (!rawFile) return;
-    if (!consumeCredits(CREDIT_COSTS.flatLay)) {
-      setFlatLayError("not-enough");
-      return;
-    }
     setFlatLaying(true);
     setFlatLayError(null);
     try {
@@ -226,20 +213,12 @@ function AddPage() {
 
   const onGptStudio = () => {
     if (!rawFile) return;
-    if (!consumeCredits(CREDIT_COSTS.gptStudio)) {
-      setStudioError("not-enough");
-      return;
-    }
     setStudioError(null);
     enqueueStudio({ file: rawFile, category, style: studioStyle });
   };
 
   const onSmartEdit = async () => {
     if (!rawFile) return;
-    if (!consumeCredits(CREDIT_COSTS.smartEdit)) {
-      setSmartEditError("not-enough");
-      return;
-    }
     setSmartEditing(true);
     setSmartEditError(null);
     try {
@@ -448,9 +427,6 @@ function AddPage() {
               <div className="mt-3 space-y-2">
                 <div className="flex items-center justify-between">
                   <p className="text-[9px] uppercase tracking-[0.22em] text-ink/40">Image tools</p>
-                  <span className="text-[9px] uppercase tracking-[0.22em] text-mauve font-mono">
-                    {credits} credits
-                  </span>
                 </div>
                 <div className="flex items-center gap-2 flex-wrap">
                   <button
@@ -507,17 +483,11 @@ function AddPage() {
                   }}
                   onDismiss={dismissStudioJob}
                 />
-                {(bgError || flatLayError || smartEditError || studioError) && (() => {
-                  const msg = bgError ?? flatLayError ?? smartEditError ?? studioError;
-                  const clear = () => { setBgError(null); setFlatLayError(null); setSmartEditError(null); setStudioError(null); };
-                  return msg === "not-enough" ? (
-                    <p className="text-[10px] text-destructive">
-                      Not enough credits. They renew at the start of next month.
-                    </p>
-                  ) : (
-                    <p className="text-[10px] text-destructive">{msg}</p>
-                  );
-                })()}
+                {(bgError || flatLayError || smartEditError || studioError) && (
+                  <p className="text-[10px] text-destructive">
+                    {bgError ?? flatLayError ?? smartEditError ?? studioError}
+                  </p>
+                )}
               </div>
             )}
           </div>

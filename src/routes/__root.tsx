@@ -20,6 +20,7 @@ import { supabase } from "@/lib/supabase";
 import { hasSeenTutorial } from "@/lib/vesti/tutorial";
 import { useProfile } from "@/lib/vesti/profile";
 import { SITE_NAME, SITE_URL } from "@/lib/site";
+import { useBilling } from "@/lib/billing";
 import { APP_JSON_LD } from "@/lib/app-schema";
 
 // Capture the URL hash synchronously at module-load time, before TanStack
@@ -147,11 +148,14 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function AuthGuard() {
   const { user, loading } = useAuth();
+  const billing = useBilling(user);
   const { profile } = useProfile();
   const router = useRouter();
   const pathname = router.state.location.pathname;
   const isAuthFormPage = pathname === "/login" || pathname === "/reset-password";
-  const isAnonymousAllowedPage = pathname === "/" || pathname === "/privacy";
+  const isAnonymousAllowedPage = pathname === "/" || pathname === "/privacy" || pathname === "/terms";
+  const isLegalPage = pathname === "/privacy" || pathname === "/terms";
+  const isSubscribePage = pathname === "/subscribe";
   const isTutorialPage = pathname === "/tutorial";
   const isOnboardingPage = pathname === "/onboarding";
   const [mounted, setMounted] = useState(false);
@@ -185,8 +189,29 @@ function AuthGuard() {
       return;
     }
 
+    // Paywall gate: after the 7-day free trial ends (unless subscribed or grandfathered),
+    // send signed-in users to /subscribe while keeping /privacy and account deletion reachable.
+    if (
+      user &&
+      !billing.loading &&
+      !billing.access.allowed &&
+      !isAuthFormPage &&
+      !isSubscribePage &&
+      !isLegalPage
+    ) {
+      void router.navigate({ to: "/subscribe" });
+      return;
+    }
+
     // First run after sign-in: show the 3-screen tour before the main app.
-    if (user && !isAuthFormPage && pathname !== "/privacy" && !isTutorialPage && !hasSeenTutorial()) {
+    if (
+      user &&
+      !isAuthFormPage &&
+      !isSubscribePage &&
+      !isLegalPage &&
+      !isTutorialPage &&
+      !hasSeenTutorial()
+    ) {
       void router.navigate({ to: "/tutorial" });
       return;
     }
@@ -198,7 +223,8 @@ function AuthGuard() {
     if (
       user &&
       !isAuthFormPage &&
-      pathname !== "/privacy" &&
+      !isSubscribePage &&
+      !isLegalPage &&
       !isTutorialPage &&
       !isOnboardingPage &&
       hasSeenTutorial() &&
@@ -206,7 +232,21 @@ function AuthGuard() {
     ) {
       void router.navigate({ to: "/onboarding" });
     }
-  }, [mounted, user, loading, isAuthFormPage, isAnonymousAllowedPage, pathname, isTutorialPage, isOnboardingPage, profile.completedAt, router]);
+  }, [
+    mounted,
+    user,
+    loading,
+    billing.loading,
+    billing.access.allowed,
+    isAuthFormPage,
+    isAnonymousAllowedPage,
+    isSubscribePage,
+    pathname,
+    isTutorialPage,
+    isOnboardingPage,
+    profile.completedAt,
+    router,
+  ]);
 
   // During SSR and initial hydration, render Outlet to match server HTML.
   // Only show spinner after client mounts to avoid React #418 mismatch.

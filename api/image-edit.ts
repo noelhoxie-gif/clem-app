@@ -203,7 +203,43 @@ export function bearerToken(header: string | string[] | undefined): string | nul
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Resolves the user id from Supabase's own view of the access token. */
+const TRIAL_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function checkSubscriptionAccess(
+  fetchFn: Fetch,
+  supabaseUrl: string,
+  anonKey: string,
+  accessToken: string,
+  user: { id: string; created_at?: unknown },
+): Promise<boolean> {
+  if (typeof user.created_at === "string") {
+    const createdMs = Date.parse(user.created_at);
+    if (Number.isFinite(createdMs) && Date.now() < createdMs + TRIAL_MS) return true;
+  }
+  let res: Response;
+  try {
+    res = await fetchFn(
+      `${supabaseUrl}/rest/v1/subscriptions?select=status,grandfathered,expires_at&user_id=eq.${user.id}`,
+      { headers: { apikey: anonKey, Authorization: `Bearer ${accessToken}` } },
+    );
+  } catch {
+    throw new EditError(502, "Could not verify subscription status");
+  }
+  if (!res.ok) throw new EditError(502, "Could not verify subscription status");
+  const rows = (await res.json().catch(() => null)) as Array<{
+    status?: string;
+    grandfathered?: boolean;
+    expires_at?: string | null;
+  }> | null;
+  const sub = Array.isArray(rows) ? rows[0] : null;
+  if (!sub) return false;
+  if (sub.grandfathered || sub.status === "grandfathered") return true;
+  const active = sub.status === "active" || sub.status === "trialing" || sub.status === "grace_period";
+  const notExpired = !sub.expires_at || Date.parse(sub.expires_at) > Date.now();
+  return active && notExpired;
+}
+
+/** Resolves the user id from Supabase's own view of the access token and verifies active access. */
 export async function verifyUser(fetchFn: Fetch, cfg: AuthConfig, accessToken: string): Promise<string> {
   if (accessToken === cfg.anonKey) throw new EditError(401, "Sign in to edit photos.");
   let res: Response;
@@ -217,9 +253,14 @@ export async function verifyUser(fetchFn: Fetch, cfg: AuthConfig, accessToken: s
   if (res.status === 401 || res.status === 403 || res.status === 404)
     throw new EditError(401, "Your session has expired. Sign in again, then retry.");
   if (!res.ok) throw new EditError(502, "Session check failed");
-  const user = (await res.json().catch(() => null)) as { id?: unknown } | null;
+  const user = (await res.json().catch(() => null)) as { id?: unknown; created_at?: unknown } | null;
   if (!user || typeof user.id !== "string" || !UUID.test(user.id))
     throw new EditError(401, "Your session has expired. Sign in again, then retry.");
+  const allowed = await checkSubscriptionAccess(fetchFn, cfg.supabaseUrl, cfg.anonKey, accessToken, {
+    id: user.id,
+    created_at: user.created_at,
+  });
+  if (!allowed) throw new EditError(402, "Your 7-day free trial has ended. Subscribe to continue using Clem.");
   return user.id;
 }
 

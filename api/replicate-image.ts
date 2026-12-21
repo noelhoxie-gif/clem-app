@@ -180,7 +180,42 @@ function bearerToken(header: string | string[] | undefined): string | null {
   return match ? match[1] : null;
 }
 
-/** Resolves the user id from Supabase's own view of the access token. */
+const TRIAL_MS = 7 * 24 * 60 * 60 * 1000;
+
+async function checkSubscriptionAccess(
+  supabaseUrl: string,
+  anonKey: string,
+  token: string,
+  user: { id: string; created_at?: unknown },
+): Promise<boolean> {
+  if (typeof user.created_at === "string") {
+    const createdMs = Date.parse(user.created_at);
+    if (Number.isFinite(createdMs) && Date.now() < createdMs + TRIAL_MS) return true;
+  }
+  let res: Response;
+  try {
+    res = await fetch(
+      `${supabaseUrl}/rest/v1/subscriptions?select=status,grandfathered,expires_at&user_id=eq.${user.id}`,
+      { headers: { apikey: anonKey, Authorization: `Bearer ${token}` } },
+    );
+  } catch {
+    throw new HttpError(502, "Could not verify subscription status");
+  }
+  if (!res.ok) throw new HttpError(502, "Could not verify subscription status");
+  const rows = (await res.json().catch(() => null)) as Array<{
+    status?: string;
+    grandfathered?: boolean;
+    expires_at?: string | null;
+  }> | null;
+  const sub = Array.isArray(rows) ? rows[0] : null;
+  if (!sub) return false;
+  if (sub.grandfathered || sub.status === "grandfathered") return true;
+  const active = sub.status === "active" || sub.status === "trialing" || sub.status === "grace_period";
+  const notExpired = !sub.expires_at || Date.parse(sub.expires_at) > Date.now();
+  return active && notExpired;
+}
+
+/** Resolves the user id from Supabase's own view of the access token and verifies active access. */
 async function verifyUser(token: string | null): Promise<{ userId: string; token: string }> {
   const supabaseUrl = (process.env.SUPABASE_URL ?? process.env.VITE_SUPABASE_URL ?? "").replace(/\/$/, "");
   const anonKey = process.env.SUPABASE_ANON_KEY ?? process.env.VITE_SUPABASE_ANON_KEY ?? "";
@@ -200,9 +235,14 @@ async function verifyUser(token: string | null): Promise<{ userId: string; token
   if (res.status === 401 || res.status === 403 || res.status === 404)
     throw new HttpError(401, "Your session has expired. Sign in again, then retry.");
   if (!res.ok) throw new HttpError(502, "Session check failed");
-  const user = (await res.json().catch(() => null)) as { id?: unknown } | null;
+  const user = (await res.json().catch(() => null)) as { id?: unknown; created_at?: unknown } | null;
   if (!user || typeof user.id !== "string" || !UUID.test(user.id))
     throw new HttpError(401, "Your session has expired. Sign in again, then retry.");
+  const allowed = await checkSubscriptionAccess(supabaseUrl, anonKey, token, {
+    id: user.id,
+    created_at: user.created_at,
+  });
+  if (!allowed) throw new HttpError(402, "Your 7-day free trial has ended. Subscribe to continue using Clem.");
   return { userId: user.id, token };
 }
 

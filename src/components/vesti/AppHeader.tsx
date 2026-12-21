@@ -1,7 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Plus, Bell, Zap } from "lucide-react";
 import { useReceipts } from "@/lib/vesti/receipts";
-import { useCredits } from "@/lib/vesti/credits";
 import { Wordmark } from "@/components/vesti/Wordmark";
 import { isGmailEnabled } from "@/lib/native";
 
@@ -12,7 +11,6 @@ interface Props {
 export function AppHeader({ title: _title }: Props) {
   const { receipts: all } = useReceipts();
   const pendingCount = all.filter((r) => r.status === "pending").length;
-  const credits = useCredits();
 
   return (
     <header className="sticky top-0 z-30 bg-cream text-ink px-6 sm:px-8 pt-[max(env(safe-area-inset-top),1.75rem)] pb-5 flex justify-between items-center border-b border-taupe">
@@ -20,14 +18,6 @@ export function AppHeader({ title: _title }: Props) {
         <Wordmark className="text-[26px]" />
       </Link>
       <div className="flex gap-2 items-center">
-        <Link
-          to="/add"
-          aria-label="Credits"
-          className="inline-flex items-center gap-1 border border-taupe/60 rounded-full px-2.5 py-1 text-[9px] uppercase tracking-[0.2em] text-ink/55 hover:border-mauve/60 hover:text-mauve transition"
-        >
-          <span className="font-mono text-ink/70">{credits}</span>
-          <span>credits</span>
-        </Link>
         <Link
           to="/morning"
           aria-label="Right now"

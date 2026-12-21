@@ -12,6 +12,8 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as WishlistRouteImport } from './routes/wishlist'
 import { Route as TutorialRouteImport } from './routes/tutorial'
 import { Route as TrendsRouteImport } from './routes/trends'
+import { Route as TermsRouteImport } from './routes/terms'
+import { Route as SubscribeRouteImport } from './routes/subscribe'
 import { Route as ShellRouteImport } from './routes/shell'
 import { Route as SaveRouteImport } from './routes/save'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
@@ -48,6 +50,16 @@ const TutorialRoute = TutorialRouteImport.update({
 const TrendsRoute = TrendsRouteImport.update({
   id: '/trends',
   path: '/trends',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TermsRoute = TermsRouteImport.update({
+  id: '/terms',
+  path: '/terms',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SubscribeRoute = SubscribeRouteImport.update({
+  id: '/subscribe',
+  path: '/subscribe',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ShellRoute = ShellRouteImport.update({
@@ -177,6 +189,8 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/save': typeof SaveRoute
   '/shell': typeof ShellRoute
+  '/subscribe': typeof SubscribeRoute
+  '/terms': typeof TermsRoute
   '/trends': typeof TrendsRoute
   '/tutorial': typeof TutorialRoute
   '/wishlist': typeof WishlistRoute
@@ -204,6 +218,8 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/save': typeof SaveRoute
   '/shell': typeof ShellRoute
+  '/subscribe': typeof SubscribeRoute
+  '/terms': typeof TermsRoute
   '/trends': typeof TrendsRoute
   '/tutorial': typeof TutorialRoute
   '/wishlist': typeof WishlistRoute
@@ -232,6 +248,8 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/save': typeof SaveRoute
   '/shell': typeof ShellRoute
+  '/subscribe': typeof SubscribeRoute
+  '/terms': typeof TermsRoute
   '/trends': typeof TrendsRoute
   '/tutorial': typeof TutorialRoute
   '/wishlist': typeof WishlistRoute
@@ -261,6 +279,8 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/save'
     | '/shell'
+    | '/subscribe'
+    | '/terms'
     | '/trends'
     | '/tutorial'
     | '/wishlist'
@@ -288,6 +308,8 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/save'
     | '/shell'
+    | '/subscribe'
+    | '/terms'
     | '/trends'
     | '/tutorial'
     | '/wishlist'
@@ -315,6 +337,8 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/save'
     | '/shell'
+    | '/subscribe'
+    | '/terms'
     | '/trends'
     | '/tutorial'
     | '/wishlist'
@@ -343,6 +367,8 @@ export interface RootRouteChildren {
   ResetPasswordRoute: typeof ResetPasswordRoute
   SaveRoute: typeof SaveRoute
   ShellRoute: typeof ShellRoute
+  SubscribeRoute: typeof SubscribeRoute
+  TermsRoute: typeof TermsRoute
   TrendsRoute: typeof TrendsRoute
   TutorialRoute: typeof TutorialRoute
   WishlistRoute: typeof WishlistRoute
@@ -376,6 +402,20 @@ declare module '@tanstack/react-router' {
       path: '/trends'
       fullPath: '/trends'
       preLoaderRoute: typeof TrendsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/terms': {
+      id: '/terms'
+      path: '/terms'
+      fullPath: '/terms'
+      preLoaderRoute: typeof TermsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/subscribe': {
+      id: '/subscribe'
+      path: '/subscribe'
+      fullPath: '/subscribe'
+      preLoaderRoute: typeof SubscribeRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/shell': {
@@ -551,6 +591,8 @@ const rootRouteChildren: RootRouteChildren = {
   ResetPasswordRoute: ResetPasswordRoute,
   SaveRoute: SaveRoute,
   ShellRoute: ShellRoute,
+  SubscribeRoute: SubscribeRoute,
+  TermsRoute: TermsRoute,
   TrendsRoute: TrendsRoute,
   TutorialRoute: TutorialRoute,
   WishlistRoute: WishlistRoute,

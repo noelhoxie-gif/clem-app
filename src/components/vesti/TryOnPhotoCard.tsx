@@ -87,7 +87,7 @@ export function TryOnPhotoCard() {
             />
             <span>
               I agree that Clem may send my photo, and the pieces in a look, to Google's AI to draw that look on me. This
-              happens only when I tap "See it on me", and each try-on uses one credit.
+              happens only when I tap "See it on me".
             </span>
           </label>
 

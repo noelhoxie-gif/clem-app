@@ -266,13 +266,7 @@ function ReviewReceiptSheet({ receipt, onClose }: { receipt: DetectedReceipt; on
           />
         </div>
         {studioError && (
-          studioError === "not-enough" ? (
-            <p className="px-6 pt-2 text-[10px] text-destructive">
-              Not enough credits. They renew at the start of next month.
-            </p>
-          ) : (
-            <p className="px-6 pt-2 text-[10px] text-destructive">{studioError}</p>
-          )
+          <p className="px-6 pt-2 text-[10px] text-destructive">{studioError}</p>
         )}
 
         <div className="px-6 pt-4 pb-8 space-y-4">

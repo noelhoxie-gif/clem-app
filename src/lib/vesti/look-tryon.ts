@@ -1,8 +1,7 @@
 // Virtual try-on on this device: the user's own photo (kept only in this browser), consent,
-// and rendering a look through /api/look-render. Costs one credit per new render.
+// and rendering a look through /api/look-render.
 import { useSyncExternalStore } from "react";
 import { apiErrorMessage, authedFetch } from "@/lib/api/ai";
-import { CREDIT_COSTS, addCredits, consumeCredits } from "@/lib/vesti/credits";
 import type { Item } from "@/lib/vesti/store";
 import { toJpeg } from "@/lib/vesti/supabase-storage";
 import { pieceLabel, tryOnKey } from "@/lib/vesti/tryon-core";
@@ -118,33 +117,24 @@ export async function renderLookOnMe(pieces: Item[], photo: string): Promise<str
   const cached = cachedRender(ids, photo);
   if (cached) return cached;
 
-  if (!consumeCredits(CREDIT_COSTS.tryOn)) {
-    throw new Error("You're out of credits. They renew next month.");
-  }
-  try {
-    const payload = [];
-    for (const piece of pieces) payload.push({ label: pieceLabel(piece), image: await pieceImage(piece) });
+  const payload = [];
+  for (const piece of pieces) payload.push({ label: pieceLabel(piece), image: await pieceImage(piece) });
 
-    const res = await authedFetch(
-      "/api/look-render",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ personImage: photo, pieces: payload }),
-      },
-      { aiConsent: true },
-    );
-    // A route that isn't deployed falls through to the site's catch-all page: 404 or, for a POST, 405.
-    if (res.status === 404 || res.status === 405) throw new Error("The try-on isn't available on the server yet.");
-    const json = (await res.json().catch(() => ({}))) as { imageData?: string };
-    if (!res.ok) throw new Error(apiErrorMessage(json, `Try-on failed (${res.status})`));
-    if (!json.imageData?.startsWith("data:image/")) throw new Error("No image came back from the try-on.");
+  const res = await authedFetch(
+    "/api/look-render",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ personImage: photo, pieces: payload }),
+    },
+    { aiConsent: true },
+  );
+  // A route that isn't deployed falls through to the site's catch-all page: 404 or, for a POST, 405.
+  if (res.status === 404 || res.status === 405) throw new Error("The try-on isn't available on the server yet.");
+  const json = (await res.json().catch(() => ({}))) as { imageData?: string };
+  if (!res.ok) throw new Error(apiErrorMessage(json, `Try-on failed (${res.status})`));
+  if (!json.imageData?.startsWith("data:image/")) throw new Error("No image came back from the try-on.");
 
-    renders.set(tryOnKey(ids, photo), json.imageData);
-    return json.imageData;
-  } catch (err) {
-    // Nothing was drawn, so give the credit back.
-    addCredits(CREDIT_COSTS.tryOn);
-    throw err;
-  }
+  renders.set(tryOnKey(ids, photo), json.imageData);
+  return json.imageData;
 }

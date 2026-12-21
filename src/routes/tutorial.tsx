@@ -52,7 +52,7 @@ const ALL_SCREENS: (Screen & { gmail?: boolean })[] = [
     steps: [
       "Remove bg — clean white backdrop in one tap",
       "AI Studio — restyle the shot (studio, editorial, luxe, casual)",
-      "Uses a few credits; you can always save the original",
+      "You can always save the original",
     ],
     icon: Wand2,
   },

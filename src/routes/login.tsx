@@ -182,6 +182,10 @@ function LoginPage() {
             Home
           </Link>
           <span className="mx-2 text-muted-foreground/50">·</span>
+          <Link to="/terms" className="underline underline-offset-2 hover:text-foreground">
+            Terms of Use
+          </Link>
+          <span className="mx-2 text-muted-foreground/50">·</span>
           <Link to="/privacy" className="underline underline-offset-2 hover:text-foreground">
             Privacy Policy
           </Link>

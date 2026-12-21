@@ -236,16 +236,9 @@ function EditItemPage() {
             }}
             onDismiss={dismissStudioJob}
           />
-          {(bgError || studioError) && (() => {
-            const msg = bgError ?? studioError;
-            return msg === "not-enough" ? (
-              <p className="text-[10px] text-destructive">
-                Not enough credits. They renew at the start of next month.
-              </p>
-            ) : (
-              <p className="text-[10px] text-destructive">{msg}</p>
-            );
-          })()}
+          {(bgError || studioError) && (
+            <p className="text-[10px] text-destructive">{bgError ?? studioError}</p>
+          )}
         </div>
 
         <form onSubmit={onSave} className="space-y-3">
